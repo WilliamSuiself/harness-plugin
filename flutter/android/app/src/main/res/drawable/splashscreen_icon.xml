@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ SplashScreen API 的图标。
+
+  系统把 `windowSplashScreenAnimatedIcon` 在 192dp 的圆圈里渲染。
+  用一张 768x768 (192dp @xxxhdpi) 的 icon.png，最大限度占满系统给的圆圈。
+  important content (狗脸+笔记本) 在中心 75% safe zone 内。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="192dp"
+        android:height="192dp"
+        android:gravity="center"
+        android:drawable="@mipmap/splashscreen_icon" />
+</layer-list>

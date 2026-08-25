@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+
+import '../ai/models.dart';
 
 /// App 偏好存储：仅存非明文 vault 数据 + 云端配置。
 ///
@@ -38,6 +42,15 @@ class AppPrefs extends ChangeNotifier {
   static const _kLastSyncVersion = 'last_sync_version';
   static const _kLastSyncAt = 'last_sync_at';
   static const _kDeviceId = 'device_id';
+
+  // AI 辅助相关 key。
+  // 注意：API key 按用户当前选择存 SharedPreferences（和云密码同级），不安全但
+  // 沿用现有模式；后续如果想升级到 Keychain/Keystore，再加个 secure 版本。
+  static const _kAiProvider = 'ai_provider';           // 'deepseek' | 'minimax'
+  static const _kAiApiKey = 'ai_api_key';              // 明文，按用户选型
+  static const _kAiModel = 'ai_model';                 // 可选；空 = 用 provider 默认
+  static const _kAiBaseUrl = 'ai_base_url';            // 可选；空 = 用 provider 默认
+  static const _kAiCodewords = 'ai_codewords';         // JSON: ["狗狗", ...]
 
   SharedPreferences? _prefs;
 
@@ -134,6 +147,93 @@ class AppPrefs extends ChangeNotifier {
     final sp = await _sp();
     await sp.setInt(_kLastSyncVersion, version);
     await sp.setInt(_kLastSyncAt, atMs);
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // AI 辅助字段（getter / setter）
+  // ---------------------------------------------------------------------------
+
+  /// 当前 AI provider。持久化在 SharedPreferences 的 [AiProviderId.id] 字符串里。
+  /// 默认 deepseek（首次启动或用户没改过）。
+  AiProviderId get aiProvider {
+    final v = _prefs?.getString(_kAiProvider);
+    return AiProviderId.fromId(v);
+  }
+
+  String? get aiApiKey {
+    final v = _prefs?.getString(_kAiApiKey);
+    if (v != null && v.isNotEmpty) return v;
+    return null;
+  }
+
+  String? get aiModel {
+    final v = _prefs?.getString(_kAiModel);
+    if (v != null && v.isNotEmpty) return v;
+    return null;
+  }
+
+  String? get aiBaseUrl {
+    final v = _prefs?.getString(_kAiBaseUrl);
+    if (v != null && v.isNotEmpty) return v;
+    return null;
+  }
+
+  /// 默认暗语 `["狗狗"]`，用户能在 Settings 里改。
+  List<String> get aiCodewords {
+    final v = _prefs?.getString(_kAiCodewords);
+    if (v == null) return const ['狗狗'];
+    try {
+      final raw = v.startsWith('[') ? v : '[$v]';
+      final list = (jsonDecode(raw) as List<dynamic>).map((e) => e.toString()).toList();
+      return list.where((e) => e.trim().isNotEmpty).toList();
+    } catch (_) {
+      return const ['狗狗'];
+    }
+  }
+
+  Future<void> setAiProvider(AiProviderId provider) async {
+    await (await _sp()).setString(_kAiProvider, provider.id);
+    notifyListeners();
+  }
+
+  Future<void> setAiApiKey(String? key) async {
+    final sp = await _sp();
+    if (key == null || key.isEmpty) {
+      await sp.remove(_kAiApiKey);
+    } else {
+      await sp.setString(_kAiApiKey, key);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setAiModel(String? model) async {
+    final sp = await _sp();
+    if (model == null || model.trim().isEmpty) {
+      await sp.remove(_kAiModel);
+    } else {
+      await sp.setString(_kAiModel, model.trim());
+    }
+    notifyListeners();
+  }
+
+  Future<void> setAiBaseUrl(String? url) async {
+    final sp = await _sp();
+    if (url == null || url.trim().isEmpty) {
+      await sp.remove(_kAiBaseUrl);
+    } else {
+      await sp.setString(_kAiBaseUrl, url.trim());
+    }
+    notifyListeners();
+  }
+
+  Future<void> setAiCodewords(List<String> words) async {
+    final clean = words
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    await (await _sp()).setString(_kAiCodewords, jsonEncode(clean));
     notifyListeners();
   }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动屏背景色：奶油色（贴近狗狗图里的米黄底），让白色 dog 主体更突出。 -->
+    <color name="launch_bg">#FFF1D6</color>
+</resources>

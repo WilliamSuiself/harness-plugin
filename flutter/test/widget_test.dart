@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:memorypets/ai/ai_service.dart';
 import 'package:memorypets/api/cloud_sync_api.dart';
 import 'package:memorypets/main.dart';
 import 'package:memorypets/session/vault_session.dart';
@@ -29,6 +30,7 @@ void main() {
       session: session,
       prefs: prefs,
     );
+    final ai = AiService(prefs);
 
     // widget test 里 Image.asset 会去找 PlatformAssetBundle 里的资源，
     // 默认测试环境里没有这些图片（实际资源由 `flutter run` / 真实 device 提供）。
@@ -41,6 +43,7 @@ void main() {
       blobStore: blobStore,
       session: session,
       sync: sync,
+      ai: ai,
       petFrameBuilder: mockPetFrame,
     ));
     // 不用 pumpAndSettle —— 宠物动画是 repeating 的，永远 settle 不下来。

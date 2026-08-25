@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../ai/ai_exceptions.dart';
+import '../ai/ai_service.dart';
+import '../ai/models.dart';
 import '../api/cloud_sync_api.dart';
 import '../storage/app_prefs.dart';
 
@@ -19,8 +22,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _tokenCtrl;
   late TextEditingController _cloudPwCtrl;
 
+  // AI 配置相关 controllers
+  late TextEditingController _aiKeyCtrl;
+  late TextEditingController _aiModelCtrl;
+  late TextEditingController _aiBaseUrlCtrl;
+  late TextEditingController _aiCodewordsCtrl;
+
   String _cloudMsg = '';
   bool _cloudBusy = false;
+  String _aiMsg = '';
+  bool _aiTesting = false;
 
   @override
   void initState() {
@@ -31,6 +42,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _tokenCtrl = TextEditingController();
     // 默认也填上 AppPrefs 的云密码兜底值（调试期方便点一次登录就能跑通）。
     _cloudPwCtrl = TextEditingController(text: prefs.cloudMasterPassword ?? '');
+
+    _aiKeyCtrl = TextEditingController(); // 不回显已存的 key，避免明文回填泄露
+    _aiModelCtrl = TextEditingController(text: prefs.aiModel ?? '');
+    _aiBaseUrlCtrl = TextEditingController(text: prefs.aiBaseUrl ?? '');
+    _aiCodewordsCtrl = TextEditingController(text: prefs.aiCodewords.join(', '));
   }
 
   @override
@@ -39,6 +55,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _userCtrl.dispose();
     _tokenCtrl.dispose();
     _cloudPwCtrl.dispose();
+    _aiKeyCtrl.dispose();
+    _aiModelCtrl.dispose();
+    _aiBaseUrlCtrl.dispose();
+    _aiCodewordsCtrl.dispose();
     super.dispose();
   }
 
@@ -196,6 +216,187 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           _SectionCard(
+            icon: Icons.auto_awesome,
+            title: 'AI 辅助',
+            children: [
+              const Text(
+                '在编辑器里用暗语（如"狗狗"）触发，或点编辑器的 ✦ 按钮调用。'
+                'API key 仅本机使用，存 SharedPreferences。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              // Provider 选择
+              DropdownButtonFormField<String>(
+                value: prefs.aiProvider.id,
+                decoration: const InputDecoration(labelText: '模型提供方'),
+                items: AiProviderId.all
+                    .map((p) => DropdownMenuItem(value: p.id, child: Text(p.displayName)))
+                    .toList(),
+                onChanged: (v) async {
+                  if (v == null) return;
+                  await prefs.setAiProvider(AiProviderId.fromId(v));
+                  if (mounted) setState(() {});
+                },
+              ),
+              const SizedBox(height: 12),
+              // API key（不回显已存值；空 = 清空）
+              TextField(
+                controller: _aiKeyCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'API key',
+                  hintText: prefs.aiApiKey == null
+                      ? '请填（不会明文回显）'
+                      : '已配置（${prefs.aiApiKey!.length} 字符），输入新值覆盖',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.save),
+                    label: const Text('保存 key'),
+                    onPressed: () async {
+                      final v = _aiKeyCtrl.text.trim();
+                      if (v.isEmpty) {
+                        setState(() => _aiMsg = '❌ key 不能为空');
+                        return;
+                      }
+                      await prefs.setAiApiKey(v);
+                      if (!mounted) return;
+                      _aiKeyCtrl.clear();
+                      setState(() => _aiMsg = '✅ API key 已保存（${v.length} 字符）');
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('清空 key'),
+                    onPressed: prefs.aiApiKey == null
+                        ? null
+                        : () async {
+                            await prefs.setAiApiKey(null);
+                            if (!mounted) return;
+                            setState(() => _aiMsg = '✅ API key 已清空');
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // 可选 model 覆盖
+              TextField(
+                controller: _aiModelCtrl,
+                decoration: const InputDecoration(
+                  labelText: '模型名（可选，留空用 provider 默认）',
+                  hintText: '例：deepseek-chat / MiniMax-Text-01',
+                ),
+                onSubmitted: (v) async {
+                  await prefs.setAiModel(v);
+                  if (mounted) setState(() => _aiMsg = '✅ model 已保存：${v.isEmpty ? "(默认)" : v}');
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('保存 model'),
+                onPressed: () async {
+                  await prefs.setAiModel(_aiModelCtrl.text);
+                  if (!mounted) return;
+                  setState(() => _aiMsg =
+                      '✅ model 已保存：${_aiModelCtrl.text.isEmpty ? "(默认)" : _aiModelCtrl.text}');
+                },
+              ),
+              const SizedBox(height: 12),
+              // 可选 base URL 覆盖
+              TextField(
+                controller: _aiBaseUrlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'API base URL（可选，留空用 provider 默认）',
+                  hintText: '例：https://api.deepseek.com/v1',
+                ),
+                onSubmitted: (v) async {
+                  await prefs.setAiBaseUrl(v);
+                  if (mounted) setState(() => _aiMsg = '✅ base URL 已保存：${v.isEmpty ? "(默认)" : v}');
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('保存 base URL'),
+                onPressed: () async {
+                  await prefs.setAiBaseUrl(_aiBaseUrlCtrl.text);
+                  if (!mounted) return;
+                  setState(() => _aiMsg =
+                      '✅ base URL 已保存：${_aiBaseUrlCtrl.text.isEmpty ? "(默认)" : _aiBaseUrlCtrl.text}');
+                },
+              ),
+              const SizedBox(height: 12),
+              // 暗语列表
+              TextField(
+                controller: _aiCodewordsCtrl,
+                decoration: const InputDecoration(
+                  labelText: '暗语列表（逗号分隔）',
+                  hintText: '例：狗狗, 小助手, 宠物',
+                ),
+                onSubmitted: (v) async {
+                  final list = v
+                      .split(RegExp('[,，]'))
+                      .map((e) => e.trim())
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                  if (list.isEmpty) {
+                    setState(() => _aiMsg = '❌ 至少要一个暗语');
+                    return;
+                  }
+                  await prefs.setAiCodewords(list);
+                  if (mounted) setState(() => _aiMsg = '✅ 暗语已保存：$list');
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('保存暗语'),
+                onPressed: () async {
+                  final list = _aiCodewordsCtrl.text
+                      .split(RegExp('[,，]'))
+                      .map((e) => e.trim())
+                      .where((e) => e.isNotEmpty)
+                      .toList();
+                  if (list.isEmpty) {
+                    setState(() => _aiMsg = '❌ 至少要一个暗语');
+                    return;
+                  }
+                  await prefs.setAiCodewords(list);
+                  if (!mounted) return;
+                  setState(() => _aiMsg = '✅ 暗语已保存：$list');
+                },
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '当前暗语：${prefs.aiCodewords.join(", ")}',
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              // 测试连接
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    icon: const Icon(Icons.wifi_tethering),
+                    label: const Text('测试连接'),
+                    onPressed: _aiTesting ? null : _testAiConnection,
+                  ),
+                ],
+              ),
+              if (_aiMsg.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(_aiMsg,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              ],
+            ],
+          ),
+          _SectionCard(
             title: '通用',
             children: [
               SwitchListTile(
@@ -210,6 +411,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _testAiConnection() async {
+    setState(() {
+      _aiTesting = true;
+      _aiMsg = '连接中…';
+    });
+    // 在 await 之前先把所有依赖从 BuildContext 拿到，避免
+    // use_build_context_synchronously 警告 + 防止 widget 已 unmount。
+    final prefs = context.read<AppPrefs>();
+    final svc = context.read<AiService>();
+    try {
+      // 先把当前输入框的内容保存到 prefs，再调
+      final key = _aiKeyCtrl.text.trim();
+      if (key.isNotEmpty) {
+        await prefs.setAiApiKey(key);
+        _aiKeyCtrl.clear();
+      }
+      await prefs.setAiModel(_aiModelCtrl.text);
+      await prefs.setAiBaseUrl(_aiBaseUrlCtrl.text);
+
+      final resp = await svc.ping();
+      if (!mounted) return;
+      setState(() => _aiMsg = '✅ 连通 (${resp.model})：${resp.content}');
+    } on MissingApiKeyException catch (e) {
+      if (!mounted) return;
+      setState(() => _aiMsg = '❌ ${e.toString()}');
+    } on AiHttpException catch (e) {
+      if (!mounted) return;
+      setState(() => _aiMsg = '❌ ${e.toString()}');
+    } on AiNetworkException catch (e) {
+      if (!mounted) return;
+      setState(() => _aiMsg = '❌ ${e.toString()}');
+    } on AiInvalidResponseException catch (e) {
+      if (!mounted) return;
+      setState(() => _aiMsg = '❌ ${e.toString()}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _aiMsg = '❌ 未知错误：$e');
+    } finally {
+      if (mounted) setState(() => _aiTesting = false);
+    }
   }
 }
 

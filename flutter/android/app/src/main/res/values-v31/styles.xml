@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Android 12+ (API 31) 启用了新的 SplashScreen API。
+      老的 windowBackground 在 v31+ 会被忽略，必须用 windowSplashScreen* 系列属性。
+      这里把 LaunchTheme 重写为 SplashScreen 主题，背景用我们定义的 launch_bg，
+      图标换成 192dp 的狗狗（系统会把图标渲染在 192dp 圆圈里）。
+    -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">@color/launch_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splashscreen_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/launch_bg</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

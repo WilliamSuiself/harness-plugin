@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 自适应图标的背景色：从 icon.png 取的米黄色，跟图片底色一致。 -->
+    <color name="ic_launcher_background">#F7D88A</color>
+</resources>

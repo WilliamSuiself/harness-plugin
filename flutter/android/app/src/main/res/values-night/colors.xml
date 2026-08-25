@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 暗色模式启动屏背景：偏深米色，让浅色 dog 仍然能看清。 -->
+    <color name="launch_bg">#2A2418</color>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 8+ (API 26) 自适应 launcher icon。
+  - 前景：icon.png 缩到 432x432 (108dp @xxxhdpi)
+  - 背景：跟 icon.png 黄底一致的纯色（#F7D88A）
+  系统会自动 mask 成 launcher 形状（圆/方/圆角方/水滴）。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

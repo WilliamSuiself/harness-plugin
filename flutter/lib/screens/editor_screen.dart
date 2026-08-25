@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/entry.dart';
 import '../session/vault_session.dart';
+import '../widgets/ai_assist_sheet.dart';
 
 class EditorScreen extends StatefulWidget {
   final String entryId; // "new" 表示新建
@@ -84,6 +86,68 @@ class _EditorScreenState extends State<EditorScreen> {
     widget.onBack();
   }
 
+  // ---------------------------------------------------------------------------
+  // AI 辅助相关
+  // ---------------------------------------------------------------------------
+
+  /// 通过 AppBar 的 ✦ 按钮触发，弹出 AI Assist 面板。
+  /// 暗语不在笔记正文里自动检测了——AI 输入框里有 system prompt 提示，
+  /// 用户在 prompt 里提到暗语即可触发宠物人格。
+  Future<void> _openAiAssist({String initialPrompt = ''}) async {
+    final result = await showModalBottomSheet<AiAssistResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => AiAssistSheet(
+        initialPrompt: initialPrompt,
+        contextNote: _valueCtrl.text,
+      ),
+    );
+    if (result == null) return;
+    if (!mounted) return;
+    switch (result.action) {
+      case AiAssistAction.copy:
+        // 已经在 sheet 里 emit 之前会校验 text 非空；这里直接复制到剪贴板。
+        await _copyToClipboard(result.text);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已复制到剪贴板'), duration: Duration(seconds: 1)),
+        );
+        break;
+      case AiAssistAction.insert:
+        // 插入到当前光标位置
+        final sel = _valueCtrl.selection;
+        final start = sel.isValid ? sel.start : _valueCtrl.text.length;
+        final end = sel.isValid ? sel.end : _valueCtrl.text.length;
+        final newText = _valueCtrl.text.replaceRange(start, end, result.text);
+        _valueCtrl.value = TextEditingValue(
+          text: newText,
+          selection: TextSelection.collapsed(offset: start + result.text.length),
+        );
+        setState(() {});
+        break;
+      case AiAssistAction.replace:
+        _valueCtrl.value = TextEditingValue(
+          text: result.text,
+          selection: TextSelection.collapsed(offset: result.text.length),
+        );
+        setState(() {});
+        break;
+    }
+  }
+
+  Future<void> _copyToClipboard(String text) async {
+    // dart:ui 里也提供 setClipboardData，但这里走 services 包保持依赖集中。
+    // 避免新增 import，直接用 Flutter API。
+    // ignore: avoid_print
+    // print 留着会打日志；这里改用 Clipboard.setData
+    await _clipboardSet(text);
+  }
+
+  Future<void> _clipboardSet(String text) async {
+    // 拆出来只是为了方便后续替换实现（比如未来用 Clipboard.kTextPlain 之类）
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -91,6 +155,11 @@ class _EditorScreenState extends State<EditorScreen> {
         title: Text(_isNew ? '新建条目' : '编辑条目'),
         leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onBack),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.auto_awesome),
+            tooltip: 'AI 辅助',
+            onPressed: () => _openAiAssist(),
+          ),
           if (!_isNew)
             IconButton(icon: const Icon(Icons.delete), tooltip: '删除', onPressed: _delete),
         ],

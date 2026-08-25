@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'ai/ai_service.dart';
 import 'api/cloud_sync_api.dart';
 import 'screens/root_screen.dart';
 import 'session/vault_session.dart';
@@ -29,12 +30,14 @@ Future<void> main({
     session: session,
     prefs: appPrefs,
   );
+  final ai = AiService(appPrefs);
 
   runApp(MemoryPetsApp(
     appPrefs: appPrefs,
     blobStore: blobStore,
     session: session,
     sync: sync,
+    ai: ai,
     petFrameBuilder: petFrameBuilder,
   ));
 }
@@ -44,6 +47,7 @@ class MemoryPetsApp extends StatelessWidget {
   final VaultBlobStore blobStore;
   final VaultSession session;
   final SyncOrchestrator sync;
+  final AiService ai;
   final Widget Function(BuildContext, String assetPath)? petFrameBuilder;
 
   const MemoryPetsApp({
@@ -52,6 +56,7 @@ class MemoryPetsApp extends StatelessWidget {
     required this.blobStore,
     required this.session,
     required this.sync,
+    required this.ai,
     this.petFrameBuilder,
   });
 
@@ -63,6 +68,7 @@ class MemoryPetsApp extends StatelessWidget {
         ChangeNotifierProvider<VaultBlobStore>.value(value: blobStore),
         ChangeNotifierProvider<VaultSession>.value(value: session),
         Provider<SyncOrchestrator>.value(value: sync),
+        Provider<AiService>.value(value: ai),
       ],
       child: Consumer<AppPrefs>(
         builder: (context, prefs, _) {
