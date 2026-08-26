@@ -31,8 +31,8 @@ class AppPrefs extends ChangeNotifier {
 
   // 默认云账号（仅用于本机调试；生产环境应让用户自己填）。
   // 注意：云密码丢了 = 远端 vault 永远解不开（AES-GCM + PBKDF2 无回退机制）。
-  static const String defaultCloudUsername = 'jiajia';
-  static const String defaultCloudPassword = 'Ab1114234!';
+  static const String defaultCloudUsername = '';
+  static const String defaultCloudPassword = '';
 
   static const _kServerUrl = 'server_url';
   static const _kUsername = 'username';
