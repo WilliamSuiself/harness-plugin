@@ -41,6 +41,130 @@ const h = React.createElement;
 
 const kindNames = { note: '笔记', profile: '个人资料（旧）', work: '工作（旧）', credential: '凭证' };
 
+// ── 轻量 Markdown 渲染（无外部依赖） ──────────────────────────────────
+//
+// scripts/build-client.mjs 会把 client.mjs 直接转成一个"无打包器"的浏览器
+// factory bundle（只支持剥离 `import * as React from 'react'` 这一句，别的
+// import 会导致构建报错，见该脚本开头的注释）。这意味着我们不能引入
+// markdown-it / marked / react-markdown 之类的第三方包 —— 所有 Markdown
+// 解析都得手写。这里只覆盖笔记场景够用的一个子集：
+//   块级：# ~ ###### 标题、``` 代码块、> 引用、- / * 无序列表、1. 有序列表、段落
+//   行内：**粗体**、*斜体*/_斜体_、`行内代码`、[文本](链接)
+// 全部通过 React.createElement 生成元素树（不用 dangerouslySetInnerHTML），
+// 天然不会有 XSS 风险。
+
+function mdInline(text, keyPrefix = 'i') {
+  const nodes = [];
+  const regex = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|_([^_]+)_|\[([^\]]+)\]\(([^)]+)\)/g;
+  let lastIndex = 0;
+  let m;
+  let key = 0;
+  while ((m = regex.exec(text))) {
+    if (m.index > lastIndex) nodes.push(text.slice(lastIndex, m.index));
+    if (m[1] !== undefined) {
+      nodes.push(h('code', {
+        key: `${keyPrefix}-${key++}`,
+        style: { background: 'rgba(0,0,0,0.06)', borderRadius: 4, padding: '1px 5px', fontSize: '0.92em', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+      }, m[1]));
+    } else if (m[2] !== undefined) {
+      nodes.push(h('strong', { key: `${keyPrefix}-${key++}` }, m[2]));
+    } else if (m[3] !== undefined) {
+      nodes.push(h('em', { key: `${keyPrefix}-${key++}` }, m[3]));
+    } else if (m[4] !== undefined) {
+      nodes.push(h('em', { key: `${keyPrefix}-${key++}` }, m[4]));
+    } else if (m[5] !== undefined) {
+      nodes.push(h('a', { key: `${keyPrefix}-${key++}`, href: m[6], target: '_blank', rel: 'noreferrer', style: { color: '#4f46e5' } }, m[5]));
+    }
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function renderMarkdown(source) {
+  const text = String(source ?? '');
+  if (!text.trim()) {
+    return [h('div', { key: 'empty', style: { color: '#9ca3af', fontStyle: 'italic' } }, '（无内容）')];
+  }
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  let key = 0;
+  const headingSize = (level) => [22, 19, 17, 15, 14, 13][level - 1] || 13;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^```/.test(line.trim())) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { codeLines.push(lines[i]); i++; }
+      i++; // 跳过收尾的 ```
+      blocks.push(h('pre', {
+        key: key++,
+        style: { background: '#0f172a', color: '#e2e8f0', borderRadius: 8, padding: '10px 12px', overflowX: 'auto', fontSize: 12.5, lineHeight: 1.5, margin: '8px 0' },
+      }, h('code', null, codeLines.join('\n'))));
+      continue;
+    }
+
+    if (!line.trim()) { i++; continue; }
+
+    const headerMatch = line.match(/^(#{1,6})\s+(.*)$/);
+    if (headerMatch) {
+      const level = headerMatch[1].length;
+      blocks.push(h('div', {
+        key: key++,
+        style: { fontSize: headingSize(level), fontWeight: 700, margin: level === 1 ? '4px 0 10px' : '14px 0 6px', color: '#111827' },
+      }, mdInline(headerMatch[2], `h${key}`)));
+      i++;
+      continue;
+    }
+
+    if (/^>\s?/.test(line)) {
+      const quoteLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { quoteLines.push(lines[i].replace(/^>\s?/, '')); i++; }
+      blocks.push(h('blockquote', {
+        key: key++,
+        style: { borderLeft: '3px solid #c7d2fe', margin: '8px 0', padding: '2px 12px', color: '#4b5563' },
+      }, quoteLines.map((l, idx) => h('div', { key: idx }, mdInline(l, `q${key}-${idx}`)))));
+      continue;
+    }
+
+    if (/^[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*]\s+/.test(lines[i])) { items.push(lines[i].replace(/^[-*]\s+/, '')); i++; }
+      blocks.push(h('ul', { key: key++, style: { margin: '6px 0', paddingLeft: 22 } },
+        items.map((it, idx) => h('li', { key: idx, style: { marginBottom: 2 } }, mdInline(it, `ul${key}-${idx}`)))));
+      continue;
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) { items.push(lines[i].replace(/^\d+\.\s+/, '')); i++; }
+      blocks.push(h('ol', { key: key++, style: { margin: '6px 0', paddingLeft: 22 } },
+        items.map((it, idx) => h('li', { key: idx, style: { marginBottom: 2 } }, mdInline(it, `ol${key}-${idx}`)))));
+      continue;
+    }
+
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^```/.test(lines[i].trim()) &&
+      !/^#{1,6}\s+/.test(lines[i]) &&
+      !/^>\s?/.test(lines[i]) &&
+      !/^[-*]\s+/.test(lines[i]) &&
+      !/^\d+\.\s+/.test(lines[i])
+    ) { paraLines.push(lines[i]); i++; }
+    blocks.push(h('p', { key: key++, style: { margin: '6px 0' } },
+      paraLines.map((l, idx) => h(React.Fragment, { key: idx },
+        mdInline(l, `p${key}-${idx}`),
+        idx < paraLines.length - 1 ? h('br', { key: `br${key}-${idx}` }) : null,
+      ))));
+  }
+  return blocks;
+}
+
 function useAnimationFrame(stateKey) {
   const state = STATES[stateKey];
   const [idx, setIdx] = React.useState(0);
@@ -112,12 +236,17 @@ function ShellOverlayComponent() {
   const [categories, setCategories] = React.useState([]);
   const [expanded, setExpanded] = React.useState(false); // 全屏笔记本视图
   const [selectedCategory, setSelectedCategory] = React.useState(null); // null = 全部
+  // 全屏笔记本右侧详情区当前展示的"单个条目" id（不是全部条目的汇总列表）。
+  const [viewingId, setViewingId] = React.useState(null);
   const [notebookSearch, setNotebookSearch] = React.useState('');
   const [newCategoryName, setNewCategoryName] = React.useState('');
-  // 左侧"添加条目"折叠区的三态：
-  //   collapsed — 只显示 "＋ 添加条目" 按钮 + 所有条目标题列表（默认）
-  //   quick     — 只有一个标题输入框，点"创建"后立即变成 edit 态方便手动填内容
-  //   edit      — 完整字段（类型/内容/标签/日期），editingId 非空时是"编辑已有条目"
+  // 左侧栏的三态（注意：'edit' 不再改变左侧的 UI —— 完整编辑表单已经移到
+  // 右侧详情区渲染，见 isEditingViewed；'edit' 态下左侧仍然照常显示类目 +
+  // 条目列表，只是当前查看的那一条会在右侧变成可编辑表单）：
+  //   collapsed — "＋ 添加条目" 按钮 + 所有条目标题列表（默认）
+  //   quick     — 左侧临时换成一个标题输入框，点"创建"后立即转入 edit 态
+  //   edit      — editingId 非空，右侧详情区渲染完整编辑表单（类型/标题/
+  //               内容/标签/日期）
   const [sidebarFormMode, setSidebarFormMode] = React.useState('collapsed');
   const [editingId, setEditingId] = React.useState(null);
   const [formKind, setFormKind] = React.useState('note');
@@ -141,6 +270,28 @@ function ShellOverlayComponent() {
   const [cloudMessage, setCloudMessage] = React.useState(null);
   const imgSrc = useAnimationFrame(stateKey);
   useCodeWordDetector(codeWords);
+
+  // 宠物心情不再靠动画下方 4 个按钮手动切换 —— 改成每隔一段随机时间自动
+  // 随机换一个心情（站立/思考/等待/睡眠），营造"自己会动"的感觉。
+  // gateOpen（用户正在输入暗语）时 effectiveState 会强制覆盖成 "thinking"，
+  // 这里的随机切换互不冲突，只是决定 gate 关闭时默认显示哪个心情。
+  React.useEffect(() => {
+    const keys = Object.keys(STATES);
+    if (keys.length < 2) return () => {};
+    let timer;
+    const scheduleNext = () => {
+      const delay = 8000 + Math.random() * 12000; // 8~20 秒随机间隔
+      timer = setTimeout(() => {
+        setStateKey((prev) => {
+          const choices = keys.filter((k) => k !== prev);
+          return choices[Math.floor(Math.random() * choices.length)] || prev;
+        });
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
+    return () => clearTimeout(timer);
+  }, []);
 
   React.useEffect(() => {
     if (typeof document === 'undefined') return () => {};
@@ -273,6 +424,7 @@ function ShellOverlayComponent() {
         setExpanded(false);
         setEditingId(null);
         setSidebarFormMode('collapsed');
+        setViewingId(null);
       })
       .catch(() => {});
   };
@@ -474,6 +626,9 @@ function ShellOverlayComponent() {
   const openEditEntry = (entry) => {
     setError(null);
     setEditingId(entry.id);
+    // 编辑表单现在渲染在右侧详情区里（见下方 isEditingViewed），所以同时
+    // 把 viewingId 对齐过去，保证右侧显示的正是这一条的编辑表单。
+    setViewingId(entry.id);
     setFormKind(entry.kind === 'profile' || entry.kind === 'work' ? 'note' : entry.kind);
     setFormLabel(entry.label);
     // Credential values are never sent to the client (server always
@@ -528,6 +683,7 @@ function ShellOverlayComponent() {
         if (Array.isArray(data.categories)) setCategories(data.categories);
         if (isQuickCreate && data.id) {
           setEditingId(data.id);
+          setViewingId(data.id);
           setSidebarFormMode('edit');
           setFormValue('');
         } else {
@@ -550,6 +706,7 @@ function ShellOverlayComponent() {
         if (!data.ok) throw new Error(data.error || '删除失败');
         if (Array.isArray(data.entries)) setEntries(data.entries);
         if (Array.isArray(data.categories)) setCategories(data.categories);
+        setViewingId((cur) => (cur === id ? null : cur));
       })
       .catch((e) => setError(e.message || '删除失败'));
   };
@@ -600,24 +757,6 @@ function ShellOverlayComponent() {
     color: '#1f2937',
     fontSize: 13,
     lineHeight: 1.5,
-  };
-
-  const chipRowStyle = {
-    display: 'flex',
-    gap: 6,
-    flexWrap: 'wrap',
-    marginBottom: 10,
-    pointerEvents: 'auto',
-  };
-
-  const chipActive = {
-    padding: '4px 10px',
-    borderRadius: 999,
-    border: '1px solid #6366f1',
-    background: '#6366f1',
-    color: '#fff',
-    fontSize: 12,
-    cursor: 'pointer',
   };
 
   const chipIdle = {
@@ -714,6 +853,9 @@ function ShellOverlayComponent() {
   // Entries visible in the expanded notebook: filtered by the selected
   // category (matches entry.tags, case-insensitively) and by the free-text
   // search box (matches label or value).
+  //
+  // The right-hand detail pane only ever shows ONE of these at a time
+  // (see `viewingEntry` below) — never a stacked summary of all of them.
   const notebookEntries = entries.filter((e) => {
     if (selectedCategory) {
       const tags = Array.isArray(e.tags) ? e.tags.map((t) => t.toLowerCase()) : [];
@@ -727,13 +869,25 @@ function ShellOverlayComponent() {
     return true;
   });
 
+  // 右侧详情区当前应该展示的那一条：优先用户显式点选的 viewingId；如果它
+  // 已经被删除或被当前筛选条件排除掉了，就退回到筛选结果里的第一条；筛选
+  // 结果为空则是 null（此时详情区显示空态提示）。
+  const viewingEntry =
+    notebookEntries.find((e) => e.id === viewingId) || notebookEntries[0] || null;
+
+  // 右侧详情区是否应该渲染"编辑表单"而不是只读的 Markdown 详情：
+  // 必须同时满足"侧边栏处于 edit 态"和"正在编辑的就是当前查看的这一条"
+  // ——避免编辑到一半切去查看别的条目时，右侧显示错行。
+  const isEditingViewed =
+    sidebarFormMode === 'edit' && !!editingId && !!viewingEntry && editingId === viewingEntry.id;
+
   // Shared "添加/编辑条目" form body — used by the narrow floating panel
   // (always full fields) and the expanded full-screen notebook's sidebar
   // (which can render it in three flavors):
   //   quick=true              — only a title input (＋ 添加条目 flow)
   //   quick=false, editingId  — full fields, editing an existing entry
   //   quick=false, no id      — full fields, plain create (narrow panel)
-  const renderAddEntryForm = ({ quick = false } = {}) =>
+  const renderAddEntryForm = ({ quick = false, large = false } = {}) =>
     h(
       React.Fragment,
       null,
@@ -752,14 +906,29 @@ function ShellOverlayComponent() {
         autoFocus: quick,
         onKeyDown: (ev) => { if (quick && ev.key === 'Enter') handleAdd(); },
       }),
+      // 内容字段：凭证是单行密文，用 <input type=password>；笔记则是多行
+      // <textarea>（之前这里统一用单行 <input>，多行笔记完全没法好好编辑）。
       !quick &&
-        h('input', {
-          style: inputStyle,
-          placeholder: formKind === 'credential' && editingId ? '内容（留空 = 不修改原密文）' : '内容',
-          value: formValue,
-          onChange: (ev) => setFormValue(ev.target.value),
-          type: formKind === 'credential' ? 'password' : 'text',
-        }),
+        (formKind === 'credential'
+          ? h('input', {
+              style: inputStyle,
+              placeholder: editingId ? '内容（留空 = 不修改原密文）' : '内容',
+              value: formValue,
+              onChange: (ev) => setFormValue(ev.target.value),
+              type: 'password',
+            })
+          : h('textarea', {
+              style: {
+                ...inputStyle,
+                minHeight: large ? 320 : 90,
+                resize: 'vertical',
+                fontFamily: 'inherit',
+                lineHeight: 1.5,
+              },
+              placeholder: '内容（支持 Markdown：**粗体**、# 标题、- 列表、```代码块``` 等）',
+              value: formValue,
+              onChange: (ev) => setFormValue(ev.target.value),
+            })),
       // Tags/categories: visible for every kind (previously note-only, which
       // is why they were easy to miss) — clicking a category chip appends
       // it to the tag list; typing a brand-new tag auto-registers it as a
@@ -1065,21 +1234,6 @@ return h(
               ),
             ),
       ),
-    h(
-      'div',
-      { style: chipRowStyle },
-      Object.entries(STATES).map(([key, s]) =>
-        h(
-          'button',
-          {
-            key,
-            style: stateKey === key ? chipActive : chipIdle,
-            onClick: () => setStateKey(key),
-          },
-          s.label,
-        ),
-      ),
-    ),
     h('img', {
       style: petStyle,
       src: finalImgSrc,
@@ -1198,50 +1352,71 @@ return h(
               h('button', { style: { ...btnGhost, width: '100%' }, onClick: handleAddCategory }, '＋ 添加类目'),
             ),
             // 添加条目——放在"＋ 添加类目"下面。默认折叠成一个按钮，腾出的
-            // 空间用来列出所有条目标题（点标题直接进入编辑）；点按钮后先只填
-            // 标题，创建成功立刻转入编辑态，方便手动填内容。
+            // 空间用来列出所有条目标题（点标题在右侧详情区查看/编辑）；点按钮
+            // 后先只填标题，创建成功立刻转入编辑态——编辑表单渲染在右侧详情区
+            // 里（见 isEditingViewed），这里的左侧列表在 'edit' 态下也照常显示，
+            // 方便一边编辑一边切换到别的条目。
             h(
               'div',
               { style: { marginTop: 10, borderTop: '1px solid rgba(0,0,0,0.08)', paddingTop: 10 } },
-              sidebarFormMode === 'collapsed'
+              sidebarFormMode === 'quick'
                 ? h(
+                    React.Fragment,
+                    null,
+                    h('div', { style: { fontWeight: 600, marginBottom: 8, fontSize: 12 } }, '添加条目'),
+                    renderAddEntryForm({ quick: true }),
+                  )
+                : h(
                     React.Fragment,
                     null,
                     h('button', { style: { ...btnStyle, width: '100%' }, onClick: openQuickAdd }, '＋ 添加条目'),
                     h(
                       'div',
                       { style: { marginTop: 10, fontWeight: 600, fontSize: 12, color: '#6b7280' } },
-                      `所有条目（${entries.length}）`,
+                      `所有条目（${notebookEntries.length}）`,
                     ),
-                    entries.length
-                      ? entries.map((e) =>
-                          h(
+                    notebookEntries.length
+                      ? notebookEntries.map((e) => {
+                          const active = viewingEntry && e.id === viewingEntry.id;
+                          return h(
                             'div',
                             {
                               key: e.id,
                               title: e.label,
                               style: {
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 4,
                                 padding: '5px 6px',
                                 borderRadius: 6,
                                 fontSize: 12,
-                                color: '#374151',
+                                color: active ? '#4338ca' : '#374151',
+                                background: active ? 'rgba(99,102,241,0.12)' : 'transparent',
+                                fontWeight: active ? 600 : 400,
                                 cursor: 'pointer',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
                               },
-                              onClick: () => openEditEntry(e),
+                              // 点标题 = 在右侧详情区查看这一条（单条展示，
+                              // 不是汇总列表）；编辑走旁边单独的 ✎ 按钮。
+                              onClick: () => setViewingId(e.id),
                             },
-                            `${e.kind === 'credential' ? '🔒' : '📝'} ${e.label}`,
-                          ),
-                        )
+                            h(
+                              'span',
+                              { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } },
+                              `${e.kind === 'credential' ? '🔒' : '📝'} ${e.label}`,
+                            ),
+                            h(
+                              'button',
+                              {
+                                style: { ...btnGhost, padding: '1px 6px', fontSize: 10, flexShrink: 0 },
+                                title: '编辑',
+                                onClick: (ev) => { ev.stopPropagation(); openEditEntry(e); },
+                              },
+                              '✎',
+                            ),
+                          );
+                        })
                       : h('div', { style: { fontSize: 12, color: '#9ca3af', marginTop: 4 } }, '还没有条目'),
-                  )
-                : h(
-                    React.Fragment,
-                    null,
-                    h('div', { style: { fontWeight: 600, marginBottom: 8, fontSize: 12 } }, editingId ? '编辑条目' : '添加条目'),
-                    renderAddEntryForm({ quick: sidebarFormMode === 'quick' }),
                   ),
             ),
           ),
@@ -1268,14 +1443,61 @@ return h(
               }),
               h('button', { style: btnGhost, onClick: closeNotebook }, '✕ 关闭'),
             ),
+            // 单条详情视图：始终只展示 viewingEntry 这一条（Markdown 只读渲染，
+            // 或 isEditingViewed 时换成下面的可编辑表单）——绝不把
+            // notebookEntries 里筛选出的多条一次性堆叠展示成汇总列表。
             h(
               'div',
-              { style: { flex: 1, overflowY: 'auto', padding: 16 } },
-              notebookEntries.length
-                ? notebookEntries.map((e) => entryRow(e, { wrap: true }))
-                : h('div', { style: { color: '#6b7280' } }, selectedCategory || notebookSearch
-                    ? '没有符合条件的条目。'
-                    : '还没有条目，点左侧"＋ 添加条目"按钮新建第一条笔记吧。'),
+              { style: { flex: 1, overflowY: 'auto', padding: '20px 24px' } },
+              isEditingViewed
+                ? h(
+                    'div',
+                    { style: { maxWidth: 640 } },
+                    h('div', { style: { fontWeight: 600, marginBottom: 10, fontSize: 13, color: '#6b7280' } }, '编辑条目'),
+                    renderAddEntryForm({ quick: false, large: true }),
+                  )
+                : viewingEntry
+                  ? h(
+                      React.Fragment,
+                      null,
+                      h(
+                        'div',
+                        { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 } },
+                        h(
+                          'div',
+                          { style: { minWidth: 0 } },
+                          h('div', { style: { fontSize: 12, color: '#6b7280', marginBottom: 4 } },
+                            `${viewingEntry.kind === 'credential' ? '🔒' : '📝'} ${kindNames[viewingEntry.kind] || viewingEntry.kind}`),
+                          h('div', { style: { fontSize: 21, fontWeight: 700, color: '#111827', wordBreak: 'break-word' } }, viewingEntry.label),
+                          ((Array.isArray(viewingEntry.tags) && viewingEntry.tags.length) || viewingEntry.dueDate)
+                            ? h(
+                                'div',
+                                { style: { fontSize: 12, color: '#9ca3af', marginTop: 6 } },
+                                [
+                                  Array.isArray(viewingEntry.tags) && viewingEntry.tags.length ? '🏷️ ' + viewingEntry.tags.join(', ') : null,
+                                  viewingEntry.dueDate ? '⏰ ' + viewingEntry.dueDate : null,
+                                ].filter(Boolean).join('  '),
+                              )
+                            : null,
+                        ),
+                        h(
+                          'div',
+                          { style: { display: 'flex', gap: 6, flexShrink: 0 } },
+                          h('button', { style: btnStyle, onClick: () => openEditEntry(viewingEntry) }, '✎ 编辑'),
+                          h('button', { style: btnGhost, onClick: () => handleRemove(viewingEntry.id) }, '删除'),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { style: { borderTop: '1px solid rgba(0,0,0,0.08)', paddingTop: 14, fontSize: 14, lineHeight: 1.6, color: '#1f2937' } },
+                        viewingEntry.kind === 'credential'
+                          ? h('div', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' } }, viewingEntry.hint ?? '••••••••')
+                          : renderMarkdown(viewingEntry.value),
+                      ),
+                    )
+                  : h('div', { style: { color: '#6b7280' } }, selectedCategory || notebookSearch
+                      ? '没有符合条件的条目。'
+                      : '还没有条目，点左侧"＋ 添加条目"按钮新建第一条笔记吧。'),
             ),
           ),
         ),
