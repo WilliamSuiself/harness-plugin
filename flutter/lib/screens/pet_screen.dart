@@ -56,6 +56,8 @@ class _PetScreenState extends State<PetScreen> with SingleTickerProviderStateMix
     PetMood.sleeping: '（嘘，正在打盹…）💤',
   };
 
+  bool _precached = false;
+
   @override
   void initState() {
     super.initState();
@@ -65,7 +67,19 @@ class _PetScreenState extends State<PetScreen> with SingleTickerProviderStateMix
     )
       ..addListener(_onPetTick)
       ..repeat();
-    _precacheAllFrames();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // precacheImage() 依赖 MediaQuery（通过 InheritedWidget），在 initState()
+    // 里调用会在 widget 挂上 element tree 之前触发 "dependOnInheritedWidgetOfExactType
+    // called before initState() completed" 断言。didChangeDependencies() 是
+    // inherited widget 已经可用、且安全发起这类依赖调用的第一个时机。
+    if (!_precached) {
+      _precached = true;
+      _precacheAllFrames();
+    }
   }
 
   @override

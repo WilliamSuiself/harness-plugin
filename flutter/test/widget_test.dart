@@ -1,5 +1,5 @@
-// Basic smoke test: app boots and shows the Home screen on first launch.
-// （首启不再走 Setup / Unlock，直接进 Home）
+// Basic smoke test: app boots and shows the Notes tab on first launch.
+// （首启不再走 Setup / Unlock，直接进 RootScreen 的底栏 tab，默认停在"笔记"）
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +14,7 @@ import 'package:memorypets/storage/vault_blob_store.dart';
 import 'package:memorypets/sync/sync_orchestrator.dart';
 
 void main() {
-  testWidgets('shows Home screen with pet banner on first launch', (WidgetTester tester) async {
+  testWidgets('shows Notes tab (empty state) on first launch', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = AppPrefs();
     final blobStore = VaultBlobStore();
@@ -50,9 +50,20 @@ void main() {
     // 单帧 pump 已经足够让 UI tree 渲染出来。
     await tester.pump();
 
-    // 首页 AppBar 标题 + 宠物 banner 文字
-    expect(find.text('MemoryPets · 宠物笔记本'), findsOneWidget);
-    // 宠物 banner 的开场文案："今天也要好好记下身边的小事 🐾"
+    // 默认停在"笔记" tab（RootScreen._index == 2），AppBar 标题 + 空态文案
+    expect(find.text('笔记'), findsWidgets);
+    expect(find.text('还没有笔记'), findsOneWidget);
+
+    // 底栏 4 个 tab 都渲染出来了
+    expect(find.text('分类'), findsOneWidget);
+    expect(find.text('我'), findsOneWidget);
+
+    // 切到"宠物" tab（底栏第一个），验证 PetScreen 能正常渲染而不抛异常
+    // ——这也是 didChangeDependencies() 预缓存修复要保护的具体场景：之前
+    // precacheImage() 在 initState() 里直接调用 MediaQuery，会在这里触发
+    // "dependOnInheritedWidgetOfExactType called before initState() completed"。
+    await tester.tap(find.byIcon(Icons.pets_outlined));
+    await tester.pump();
     expect(find.textContaining('今天也要好好记下'), findsOneWidget);
   });
 }
