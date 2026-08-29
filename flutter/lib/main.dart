@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'ai/ai_service.dart';
@@ -14,6 +15,16 @@ Future<void> main({
   Widget Function(BuildContext, String assetPath)? petFrameBuilder,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Lock the app to portrait. The notebook/editor layout is designed for a
+  // tall viewport; rotating to landscape causes list/detail panes to
+  // overflow rather than reflow. iOS/Android also need their own
+  // declarations (Info.plist / AndroidManifest.xml) since this call only
+  // restricts orientation WITHIN what the platform already allows.
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
 
   final appPrefs = AppPrefs();
   final blobStore = VaultBlobStore();

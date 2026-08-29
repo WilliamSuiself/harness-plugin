@@ -260,6 +260,9 @@ window.__ModuleLoader__.load({
       const [viewingId, setViewingId] = React.useState(null);
       const [notebookSearch, setNotebookSearch] = React.useState('');
       const [newCategoryName, setNewCategoryName] = React.useState('');
+      // Entry pending delete confirmation (holds the full entry, not just the
+      // id, so the confirm dialog can show its label without a re-lookup).
+      const [pendingDelete, setPendingDelete] = React.useState(null);
       // 左侧栏的三态（注意：'edit' 不再改变左侧的 UI —— 完整编辑表单已经移到
       // 右侧详情区渲染，见 isEditingViewed；'edit' 态下左侧仍然照常显示类目 +
       // 条目列表，只是当前查看的那一条会在右侧变成可编辑表单）：
@@ -325,6 +328,23 @@ window.__ModuleLoader__.load({
         return () => obs.disconnect();
       }, []);
     
+      // Re-fetch entries/categories from the host. This is the ONLY way the
+      // panel learns about writes that did NOT go through its own fetch()
+      // calls — most notably memorypets_upsert / memorypets_remove_entry being
+      // called directly by the LLM (via the host service, not the REST API).
+      // Without an explicit refresh path, a note the model just saved stays
+      // invisible until the next unrelated setEntries() call (e.g. the user
+      // adding a different entry) happens to overwrite the stale array.
+      const refreshEntries = React.useCallback(() => {
+        fetch('/memorypets-api/entries')
+          .then((r) => r.json())
+          .then((data) => {
+            if (Array.isArray(data.entries)) setEntries(data.entries);
+            if (Array.isArray(data.categories)) setCategories(data.categories);
+          })
+          .catch(() => {});
+      }, []);
+    
       React.useEffect(() => {
         fetch('/memorypets-api/status')
           .then((r) => r.json())
@@ -337,13 +357,7 @@ window.__ModuleLoader__.load({
           .then((r) => r.json())
           .then((data) => { if (Array.isArray(data.codeWords)) setCodeWords(data.codeWords); })
           .catch(() => {});
-        fetch('/memorypets-api/entries')
-          .then((r) => r.json())
-          .then((data) => {
-            if (Array.isArray(data.entries)) setEntries(data.entries);
-            if (Array.isArray(data.categories)) setCategories(data.categories);
-          })
-          .catch(() => {});
+        refreshEntries();
         fetch('/memorypets-api/settings')
           .then((r) => r.json())
           .then((data) => {
@@ -356,6 +370,26 @@ window.__ModuleLoader__.load({
           .then((data) => { if (data.ok) setCloudStatus(data); })
           .catch(() => {});
       }, []);
+    
+      // Keep the panel in sync with LLM-driven writes while unlocked:
+      //   1. Poll on a short interval — catches saves made while the panel is
+      //      open (narrow or expanded) without the user touching anything.
+      //   2. Re-fetch on tab focus / visibility regain — catches saves made
+      //      while the tab was backgrounded, without waiting for the next
+      //      poll tick.
+      React.useEffect(() => {
+        if (!unlocked) return () => {};
+        const interval = setInterval(refreshEntries, 4000);
+        const onFocus = () => refreshEntries();
+        const onVisible = () => { if (document.visibilityState === 'visible') refreshEntries(); };
+        window.addEventListener('focus', onFocus);
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+          clearInterval(interval);
+          window.removeEventListener('focus', onFocus);
+          document.removeEventListener('visibilitychange', onVisible);
+        };
+      }, [unlocked, refreshEntries]);
     
       const handleSetup = () => {
         setError(null);
@@ -714,6 +748,10 @@ window.__ModuleLoader__.load({
           .finally(() => setAdding(false));
       };
     
+      // Performs the actual delete call. Callers should route through
+      // `pendingDelete` (see requestRemove/confirmRemove below) rather than
+      // calling this directly, so the user always sees a confirmation dialog
+      // first — a deleted entry cannot be recovered.
       const handleRemove = (id) => {
         setError(null);
         fetch('/memorypets-api/remove', {
@@ -729,6 +767,16 @@ window.__ModuleLoader__.load({
             setViewingId((cur) => (cur === id ? null : cur));
           })
           .catch((e) => setError(e.message || '删除失败'));
+      };
+    
+      // Delete-button handler: opens the confirmation dialog instead of
+      // deleting immediately.
+      const requestRemove = (entry) => setPendingDelete(entry);
+    
+      const confirmRemove = () => {
+        if (!pendingDelete) return;
+        handleRemove(pendingDelete.id);
+        setPendingDelete(null);
       };
     
       const wrapperStyle = {
@@ -865,7 +913,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'button',
-          { style: btnGhost, onClick: () => handleRemove(e.id) },
+          { style: btnGhost, onClick: () => requestRemove(e) },
           '删除',
         ),
       );
@@ -1034,7 +1082,7 @@ window.__ModuleLoader__.load({
                   { style: { marginBottom: 10, display: 'flex', gap: 6, flexWrap: 'wrap' } },
                   h(
                     'button',
-                    { style: btnStyle, onClick: () => setExpanded(true) },
+                    { style: btnStyle, onClick: () => { refreshEntries(); setExpanded(true); } },
                     '📓 展开笔记本',
                   ),
                   h(
@@ -1504,7 +1552,7 @@ window.__ModuleLoader__.load({
                               'div',
                               { style: { display: 'flex', gap: 6, flexShrink: 0 } },
                               h('button', { style: btnStyle, onClick: () => openEditEntry(viewingEntry) }, '✎ 编辑'),
-                              h('button', { style: btnGhost, onClick: () => handleRemove(viewingEntry.id) }, '删除'),
+                              h('button', { style: btnGhost, onClick: () => requestRemove(viewingEntry) }, '删除'),
                             ),
                           ),
                           h(
@@ -1522,6 +1570,50 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
+      pendingDelete &&
+        h(
+          'div',
+          {
+            // Fixed backdrop above both the narrow panel and the expanded
+            // notebook (order:9999 slot) so the confirmation is impossible
+            // to miss or click through by accident.
+            style: {
+              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              zIndex: 100000,
+            },
+            onClick: () => setPendingDelete(null),
+          },
+          h(
+            'div',
+            {
+              style: {
+                background: '#fff', borderRadius: 12, padding: 20, width: 300,
+                boxShadow: '0 10px 30px rgba(0,0,0,0.25)', fontSize: 13,
+              },
+              onClick: (ev) => ev.stopPropagation(),
+            },
+            h('div', { style: { fontWeight: 600, fontSize: 14, marginBottom: 8 } }, '确认删除'),
+            h(
+              'div',
+              { style: { color: '#4b5563', marginBottom: 16, lineHeight: 1.5 } },
+              '确定要删除「' + pendingDelete.label + '」吗？此操作无法撤销。',
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+              h('button', { style: btnGhost, onClick: () => setPendingDelete(null) }, '取消'),
+              h(
+                'button',
+                {
+                  style: { ...btnStyle, background: '#dc2626', borderColor: '#dc2626' },
+                  onClick: confirmRemove,
+                },
+                '删除',
+              ),
+            ),
+          ),
+        ),
       );
     }
     
