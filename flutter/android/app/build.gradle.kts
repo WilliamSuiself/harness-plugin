@@ -7,7 +7,8 @@ plugins {
 
 android {
     namespace = "com.memorypets.memorypets"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_tts (companion 语音 spike 依赖) 要求编译期 SDK >= 36。
+    compileSdk = 36
     ndkVersion = "27.0.12077973"
 
     compileOptions {
@@ -24,7 +25,8 @@ android {
         applicationId = "com.memorypets.memorypets"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // flutter_tts (companion 语音 spike 依赖) requires minSdk >= 24.
+        minSdk = maxOf(flutter.minSdkVersion, 24)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

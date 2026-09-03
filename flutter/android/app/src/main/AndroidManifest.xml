@@ -1,4 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 注意：这条之前只在 src/debug/AndroidManifest.xml 里声明过（Flutter
+         工具自己加的，只为热重载调试通道），release 包里其实一直没有
+         INTERNET 权限——云同步/companion 的网络请求在 release 构建下会
+         直接失败。这里补到主 manifest，两个变体合并后不会冲突。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 语音链路所需：麦克风录音（sherpa_onnx ASR）。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application
         android:label="memorypets"
         android:name="${applicationName}"
@@ -41,6 +48,11 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- flutter_tts: required on Android 11+ so the app can find/bind the
+             device's TTS engine. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 </manifest>

@@ -52,6 +52,12 @@ class AppPrefs extends ChangeNotifier {
   static const _kAiBaseUrl = 'ai_base_url';            // 可选；空 = 用 provider 默认
   static const _kAiCodewords = 'ai_codewords';         // JSON: ["狗狗", ...]
 
+  // 记忆宠物（companion）本地 SQLCipher 记忆库的加密密钥。跟 aiApiKey 一样
+  // 明文存在 SharedPreferences 里，是已知的临时方案（同一批将来一起升级到
+  // flutter_secure_storage）。首次启动时随机生成一次，之后固定不变——换了
+  // 就打不开旧的加密数据库了。
+  static const _kCompanionDbKey = 'companion_db_key';
+
   SharedPreferences? _prefs;
 
   Future<SharedPreferences> _sp() async {
@@ -235,5 +241,19 @@ class AppPrefs extends ChangeNotifier {
         .toList();
     await (await _sp()).setString(_kAiCodewords, jsonEncode(clean));
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 记忆宠物（companion）字段
+  // ---------------------------------------------------------------------------
+
+  /// 拿到（必要时生成并持久化）记忆库加密密钥。
+  Future<String> getOrCreateCompanionDbKey() async {
+    final sp = await _sp();
+    final existing = sp.getString(_kCompanionDbKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+    final generated = const Uuid().v4();
+    await sp.setString(_kCompanionDbKey, generated);
+    return generated;
   }
 }

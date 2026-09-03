@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../companion/screens/companion_home_screen.dart';
 import '../storage/app_prefs.dart';
 import 'category_screen.dart';
 import 'editor_screen.dart';
@@ -65,6 +66,17 @@ class _RootScreenState extends State<RootScreen> {
           onAdd: () => _openEditor('new'),
           onEdit: (id) => _openEditor(id),
         ),
+      ),
+      _TabSpec(
+        // 底栏其它标签都是 2 字（"分类"/"笔记"）或 1 字（"我"），5 个 tab
+        // 挤在一起时用"记忆宠物"4 字会把 Row 撑溢出，改用 2 字。
+        // 叫"陪伴"而不是"宠物"，是为了跟第一个 tab（暗语/浮动宠物动画，
+        // 默认标签是用户自定义的暗语比如"狗狗"）区分开，避免两个 tab
+        // 看起来都叫"宠物"造成混淆。
+        label: '陪伴',
+        icon: Icons.favorite_outline,
+        activeIcon: Icons.favorite,
+        screen: const CompanionHomeScreen(),
       ),
       _TabSpec(
         label: '我',

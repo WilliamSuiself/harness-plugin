@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'ai/ai_service.dart';
 import 'api/cloud_sync_api.dart';
+import 'companion/memory/memory_store.dart';
 import 'screens/root_screen.dart';
 import 'session/vault_session.dart';
 import 'storage/app_prefs.dart';
@@ -43,12 +44,19 @@ Future<void> main({
   );
   final ai = AiService(appPrefs);
 
+  // 记忆宠物的本地记忆库。密钥丢一次生成、持久化在 SharedPreferences
+  // （见 AppPrefs.getOrCreateCompanionDbKey 的说明），启动时打开一次。
+  final companionMemoryStore = CompanionMemoryStore();
+  final companionDbKey = await appPrefs.getOrCreateCompanionDbKey();
+  await companionMemoryStore.open(companionDbKey);
+
   runApp(MemoryPetsApp(
     appPrefs: appPrefs,
     blobStore: blobStore,
     session: session,
     sync: sync,
     ai: ai,
+    companionMemoryStore: companionMemoryStore,
     petFrameBuilder: petFrameBuilder,
   ));
 }
@@ -59,6 +67,7 @@ class MemoryPetsApp extends StatelessWidget {
   final VaultSession session;
   final SyncOrchestrator sync;
   final AiService ai;
+  final CompanionMemoryStore companionMemoryStore;
   final Widget Function(BuildContext, String assetPath)? petFrameBuilder;
 
   const MemoryPetsApp({
@@ -68,6 +77,7 @@ class MemoryPetsApp extends StatelessWidget {
     required this.session,
     required this.sync,
     required this.ai,
+    required this.companionMemoryStore,
     this.petFrameBuilder,
   });
 
@@ -80,6 +90,7 @@ class MemoryPetsApp extends StatelessWidget {
         ChangeNotifierProvider<VaultSession>.value(value: session),
         Provider<SyncOrchestrator>.value(value: sync),
         Provider<AiService>.value(value: ai),
+        Provider<CompanionMemoryStore>.value(value: companionMemoryStore),
       ],
       child: Consumer<AppPrefs>(
         builder: (context, prefs, _) {

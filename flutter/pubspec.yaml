@@ -54,6 +54,35 @@ dependencies:
   # date formatting for "last synced at" display
   intl: ^0.19.0
 
+  # --- companion module spike deps (记忆宠物语音助手技术验证) ---
+  # Pinned to the 2.x line: 3.x requires Dart/Flutter build hooks which are
+  # not yet reliable on our Flutter 3.32 stable install (see
+  # https://github.com/simolus3/sqlite3.dart/issues/336). Revisit once we're
+  # on Flutter 3.41+.
+  # sqlcipher_flutter_libs is a drop-in replacement for sqlite3_flutter_libs
+  # (bundles the same plugin class + a SQLCipher-enabled sqlite3 build), so
+  # the two must NOT be depended on together (duplicate class / dex merge
+  # failure otherwise).
+  sqlite3: ^2.9.4
+  sqlcipher_flutter_libs: ^0.6.8
+  # sqlcipher_flutter_libs only ships libsqlcipher.so (no plain libsqlite3.so);
+  # sqlite3/open.dart is needed to point package:sqlite3 at it on Android.
+  path_provider: ^2.1.4
+
+  # 语音链路：sherpa_onnx（ASR，官方 k2-fsa 维护）+ record（麦克风采集，
+  # sherpa_onnx 官方 Flutter 示例的标配搭档）+ flutter_tts（系统 TTS）。
+  # Pinned exactly (not ^1.13.6): pub resolves the caret range to whatever is
+  # newest, and 1.13.7 was published <24h ago at the time of writing — too
+  # fresh to trust per our dependency policy. 1.13.6 is 14+ days old.
+  sherpa_onnx: 1.13.6
+  # record 7.x requires Dart >=3.12; our Flutter 3.32.2 ships Dart 3.8.1, so
+  # pin to the 6.x line (min Dart 3.5, compatible).
+  record: ^6.2.1
+  flutter_tts: ^4.2.5
+  # ASR 模型是 .tar.bz2；archive 已经是间接依赖（4.1.0，经 flutter_launcher_icons
+  # 引入），这里升级成直接依赖用它的 BZip2Decoder + TarDecoder 做首次启动下载解压。
+  archive: ^4.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
