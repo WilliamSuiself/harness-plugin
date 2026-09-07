@@ -54,7 +54,7 @@ dependencies:
   # date formatting for "last synced at" display
   intl: ^0.19.0
 
-  # --- companion module spike deps (记忆宠物语音助手技术验证) ---
+  # --- companion module local storage (记忆宠物本地加密记忆库) ---
   # Pinned to the 2.x line: 3.x requires Dart/Flutter build hooks which are
   # not yet reliable on our Flutter 3.32 stable install (see
   # https://github.com/simolus3/sqlite3.dart/issues/336). Revisit once we're
@@ -63,6 +63,10 @@ dependencies:
   # (bundles the same plugin class + a SQLCipher-enabled sqlite3 build), so
   # the two must NOT be depended on together (duplicate class / dex merge
   # failure otherwise).
+  # (曾经额外引入 sqlite-vec 做向量检索的 spike，评估后判断这个版本本质是
+  # 暴力扫描、没有真索引，收益不足以覆盖它的平台适配/维护成本，没有采用
+  # ——sqlite3 + sqlcipher_flutter_libs 这两个依赖跟向量检索无关，只是给
+  # memory_store.dart 的加密表用的，继续保留。)
   sqlite3: ^2.9.4
   sqlcipher_flutter_libs: ^0.6.8
   # sqlcipher_flutter_libs only ships libsqlcipher.so (no plain libsqlite3.so);
@@ -82,6 +86,16 @@ dependencies:
   # ASR 模型是 .tar.bz2；archive 已经是间接依赖（4.1.0，经 flutter_launcher_icons
   # 引入），这里升级成直接依赖用它的 BZip2Decoder + TarDecoder 做首次启动下载解压。
   archive: ^4.1.0
+
+  # 提醒技能（PRD §4.2.1 set_reminder）。20.1.0 是能匹配我们 Dart 3.8.1 的
+  # 最新版本（21.x 起要求 Dart 3.10+）。
+  flutter_local_notifications: ^20.1.0
+  # 0.11.x 要求 Dart >=3.10；我们是 3.8.1，退到 0.10.x。
+  timezone: ^0.10.1
+
+  # API key / 记忆库密钥的安全存储升级（Android Keystore / iOS Keychain）。
+  flutter_secure_storage: ^10.3.1
+  permission_handler: ^11.4.0
 
 dev_dependencies:
   flutter_test:

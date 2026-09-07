@@ -101,7 +101,8 @@ Flutter 生态里这几项没有像原生 Android 那么成熟，必须先验证
 - **扩展加载 API 用 `Sqlite3.ensureExtensionLoaded`，且必须在 `sqlite3.open()` 之前调用**：它底层是 `sqlite3_auto_extension`，只对"注册之后新打开"的连接生效；如果先 `open()` 库再注册扩展，会得到 `no such module: vec0` 报错（已踩坑并修正）。
 - **实测结果**：SQLCipher 加密验证通过（有 key 能读、无 key 报 `file is not a database`）；`vec0` 虚拟表创建、插入 5 条 4 维向量、KNN 检索返回结果 `rowid=2 distance=0.0`（命中自身），符合预期。
 
-验证代码保留在 <ref_file file="/Users/suiyunhai/coding/harness-plugin-main/flutter/lib/companion/memory/vec_spike.dart" />（未在 `main.dart` 中默认调用，作为阶段 1 `memory_store.dart` 正式实现的参考）。对应依赖已加入 `pubspec.yaml`：`sqlite3: ^2.9.4`、`sqlcipher_flutter_libs: ^0.6.8`、`path_provider: ^2.1.4`。
+> **后续决定（2026-09-04）：不采用 sqlite-vec，向量召回如果以后真的需要就用纯 Dart 实现。**
+> 理由：sqlite-vec 这个版本（v0.1.x）的 `vec0` 虚拟表本质是暴力扫描，没有真正的索引（无 IVF/HNSW），算法复杂度上并不比"Dart 里过一遍算 cosine similarity"更有优势，而以这个产品的记忆量级（几十到几百条）来看暴力扫描本身就足够快。换来的却是不小的额外成本：只验证过 Android arm64（模拟器/32位机型/iOS 都没有对应的 `.so`）、二进制靠手动下载 vendor 没有版本管理、加载失败是硬崩溃而非优雅降级。综合评估后，验证代码 `vec_spike.dart` 和手动 vendor 的 `libvec0.so` 已删除；`sqlite3` + `sqlcipher_flutter_libs` 这两个依赖继续保留（跟向量检索无关，是给 `memory_store.dart` 的加密表用的）。
 
 > 环境备注：验证过程中发现开发机磁盘几乎写满（一度只剩 117MB 可用，导致 `flutter build apk` 因 `No space left on device` 失败），清理 `flutter/build` 目录后恢复到 2.4GB 可用。`~/.gradle/caches` 占用达 16G，后续如果频繁跑构建建议自行清理，否则会反复卡在这个问题上，与代码本身无关。
 

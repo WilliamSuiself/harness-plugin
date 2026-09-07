@@ -18,8 +18,7 @@ class CompanionChatService {
 
   CompanionChatService({required this.aiService, required this.memoryStore});
 
-  String _systemPrompt() {
-    final memories = memoryStore.isOpen ? memoryStore.listAll() : <MemoryEntry>[];
+  String _systemPrompt(List<MemoryEntry> memories) {
     final memoryLines = memories.isEmpty
         ? '（目前还没有记住任何事情）'
         : memories.map((m) => '- [${m.type}] ${m.content}').join('\n');
@@ -44,7 +43,10 @@ class CompanionChatService {
 
   /// 发起一次对话。[history] 是之前的对话消息（不含本次 system prompt，
   /// 调用方只需要传 user/assistant 轮次）。
-  Future<AiResponse> send({
+  ///
+  /// 返回值里带上这一轮实际注入的记忆列表——PRD §4.1.5"这轮对话它看到了
+  /// 什么"的数据来源，UI 层负责展示，这里负责如实记录。
+  Future<CompanionChatResult> send({
     required String userMessage,
     List<ChatMessage> history = const [],
   }) async {
@@ -53,16 +55,25 @@ class CompanionChatService {
       throw MissingApiKeyException(aiService.currentProvider.displayName);
     }
 
+    final memories = memoryStore.isOpen ? memoryStore.listAll() : <MemoryEntry>[];
     final messages = <ChatMessage>[
-      ChatMessage(role: 'system', content: _systemPrompt()),
+      ChatMessage(role: 'system', content: _systemPrompt(memories)),
       ...history,
       ChatMessage(role: 'user', content: userMessage),
     ];
 
-    return aiService.currentProvider.chat(
+    final response = await aiService.currentProvider.chat(
       request: AiRequest(messages: messages, model: aiService.currentModel),
       apiKey: apiKey,
       baseUrl: aiService.currentBaseUrl,
     );
+
+    return CompanionChatResult(response: response, injectedMemories: memories);
   }
+}
+
+class CompanionChatResult {
+  final AiResponse response;
+  final List<MemoryEntry> injectedMemories;
+  const CompanionChatResult({required this.response, required this.injectedMemories});
 }

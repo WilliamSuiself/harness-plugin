@@ -2,18 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../ai/ai_service.dart';
+import '../audit/audit_log_store.dart';
 import '../chat/companion_chat_service.dart';
 import '../chat/memory_intent.dart';
 import '../memory/memory_store.dart';
+import '../skills/reminder_intent.dart';
+import '../skills/reminder_service.dart';
 import '../speech/asr_service.dart';
 import '../speech/tts_service.dart';
+import 'companion_audit_screen.dart';
 import 'companion_memory_screen.dart';
 import '../../ai/models.dart' as ai_models;
+import '../../widgets/pet_mini_avatar.dart';
 
 class _ChatBubble {
   final String role; // user / assistant / system
   final String text;
-  const _ChatBubble(this.role, this.text);
+  // 只有 assistant 消息才会有这两个字段：生成它的模型名 + 这一轮注入的记忆
+  // （PRD"模型是过客"+"这轮对话它看到了什么"的可见性要求）。
+  final String? model;
+  final List<MemoryEntry>? injectedMemories;
+  const _ChatBubble(this.role, this.text, {this.model, this.injectedMemories});
 }
 
 /// 记忆宠物对话主界面：文字/语音输入 + 文字/语音输出 + "记住"直达。
@@ -24,7 +33,10 @@ class _ChatBubble {
 ///   - 没有 function calling，"记住"靠关键词兜底（memory_intent.dart）
 ///   - 没有向量召回，记忆全量注入 system prompt（数量少的时候够用）
 class CompanionHomeScreen extends StatefulWidget {
-  const CompanionHomeScreen({super.key});
+  /// 顶栏标题，由 RootScreen 传入——要显示用户在 Settings 里设置的"暗语"
+  /// 名字（默认"狗狗"），而不是硬编码"记忆宠物"。
+  final String? title;
+  const CompanionHomeScreen({super.key, this.title});
 
   @override
   State<CompanionHomeScreen> createState() => _CompanionHomeScreenState();
@@ -36,12 +48,18 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
   final _asr = AsrService();
   final _tts = TtsService();
   final _scrollCtrl = ScrollController();
+  final _auditLog = AuditLogStore();
 
   bool _busy = false;
   bool _recording = false;
   bool _asrDownloading = false;
   double _downloadProgress = 0;
   String? _error;
+  ReminderPermissionStatus _reminderPerm = const ReminderPermissionStatus(
+    notificationsGranted: true,
+    exactAlarmGranted: true,
+    batteryOptimizationIgnored: true,
+  );
 
   @override
   void dispose() {
@@ -62,6 +80,16 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     });
   }
 
+  Future<void> _checkReminderPermissions() async {
+    final status = await ReminderService.checkPermissions();
+    if (mounted) setState(() => _reminderPerm = status);
+  }
+
+  Future<void> _requestReminderPermissions() async {
+    await ReminderService.requestReliableDelivery();
+    await _checkReminderPermissions();
+  }
+
   Future<void> _ensureAsrReady() async {
     if (_asr.isReady) return;
     if (!await _asr.isModelDownloaded()) {
@@ -79,6 +107,9 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
 
   Future<void> _startRecording() async {
     setState(() => _error = null);
+    // 打断正在播放的 TTS：不然用户一边按住说话、上一轮回复还在耳边念叨，
+    // 既吵又会让麦克风把 TTS 自己的声音录进去干扰识别。
+    await _tts.stop();
     try {
       await _ensureAsrReady();
     } catch (e) {
@@ -89,6 +120,13 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     await _asr.startListening(
       onPartial: (text) => setState(() => _inputCtrl.text = text),
     );
+  }
+
+  String _formatReminderTime(DateTime dt) {
+    final now = DateTime.now();
+    final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    final hm = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    return isToday ? '今天 $hm' : '${dt.month}月${dt.day}日 $hm';
   }
 
   Future<void> _stopRecording() async {
@@ -119,10 +157,38 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
 
     final memoryStore = context.read<CompanionMemoryStore>();
 
+    // 提醒直达：命中"提醒我 ... 分钟/小时后 ..."或"提醒我 今天/明天 HH:MM ..."
+    // 直接调系统通知，不走 LLM。放在"记住"判断前面，避免"提醒我明天交房租"
+    // 被"记住"规则误吞（两者的触发词不重叠，顺序其实不敏感，这里只是顺手
+    // 把"动作类"判断放前面）。
+    final reminderHit = ReminderIntentDetector.detect(text);
+    // ignore: avoid_print
+    print('[companion] reminder intent for "$text" -> $reminderHit');
+    if (reminderHit != null) {
+      try {
+        await _checkReminderPermissions();
+        final usedExact = await ReminderService.schedule(when: reminderHit.when, content: reminderHit.content);
+        // ignore: avoid_print
+        print('[companion] scheduled reminder at ${reminderHit.when} content=${reminderHit.content} usedExact=$usedExact');
+        var reply = '好的，${_formatReminderTime(reminderHit.when)}提醒你：${reminderHit.content}';
+        if (!usedExact) {
+          reply += '。提醒可能因系统后台限制被延迟，建议开权限。';
+        }
+        setState(() => _messages.add(_ChatBubble('system', reply)));
+        _scrollToBottom();
+        await _tts.speak(reply);
+      } catch (e, st) {
+        // ignore: avoid_print
+        print('[companion] reminder schedule failed: $e\n$st');
+        setState(() => _error = '设置提醒失败: $e');
+      }
+      return;
+    }
+
     // 记忆直达：命中"记住 XXX"直接存库，不走 LLM。
     final memoryHit = MemoryIntentDetector.detect(text);
     if (memoryHit != null) {
-      await memoryStore.save(type: MemoryType.fact, content: memoryHit.content);
+      await memoryStore.save(type: memoryHit.memoryType, content: memoryHit.content);
       final reply = '已记住：${memoryHit.content}';
       setState(() => _messages.add(_ChatBubble('system', reply)));
       _scrollToBottom();
@@ -137,9 +203,23 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
         aiService: aiService,
         memoryStore: memoryStore,
       );
-      final resp = await chatService.send(userMessage: text, history: history);
-      setState(() => _messages.add(_ChatBubble('assistant', resp.content)));
+      final result = await chatService.send(userMessage: text, history: history);
+      final resp = result.response;
+      setState(() => _messages.add(_ChatBubble(
+            'assistant',
+            resp.content,
+            model: resp.model,
+            injectedMemories: result.injectedMemories,
+          )));
       _scrollToBottom();
+      _auditLog.log(AuditEntry(
+        timestamp: DateTime.now(),
+        model: resp.model,
+        userMessagePreview: text.length > 40 ? '${text.substring(0, 40)}…' : text,
+        injectedMemories: result.injectedMemories,
+        promptTokens: resp.promptTokens,
+        completionTokens: resp.completionTokens,
+      ));
       await _tts.speak(resp.content);
     } catch (e) {
       setState(() => _error = '$e');
@@ -152,8 +232,17 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('记忆宠物'),
+        title: Text(widget.title ?? '记忆宠物'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: '审计日志',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => CompanionAuditScreen(auditLog: _auditLog),
+              ),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.psychology_outlined),
             tooltip: '记忆管理',
@@ -182,6 +271,27 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
               padding: const EdgeInsets.all(8),
               child: Text(_error!, style: const TextStyle(color: Colors.red)),
             ),
+          if (!_reminderPerm.allGood)
+            Container(
+              width: double.infinity,
+              color: Colors.amber.withValues(alpha: 0.15),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '提醒要准时触发需要打开"精确闹钟"并关闭"电池优化"，'
+                      '否则系统可能吞掉提醒。',
+                      style: TextStyle(fontSize: 12, color: Colors.amber.shade900),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _requestReminderPermissions,
+                    child: const Text('去设置'),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: ListView.builder(
               controller: _scrollCtrl,
@@ -205,14 +315,71 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
         : isSystem
             ? Colors.amber.withValues(alpha: 0.15)
             : Colors.grey.withValues(alpha: 0.15);
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        constraints: const BoxConstraints(maxWidth: 280),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-        child: Text(m.text),
+    final alignment = isUser ? Alignment.centerRight : Alignment.centerLeft;
+    final crossAxisAlignment = isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+
+    return Column(
+      crossAxisAlignment: crossAxisAlignment,
+      children: [
+        Align(
+          alignment: alignment,
+          child: Container(
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            constraints: const BoxConstraints(maxWidth: 280),
+            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
+            child: Text(m.text),
+          ),
+        ),
+        // "模型是过客"：每条 assistant 消息标注生成它的模型名，用户能直观
+        // 感受到换模型不丢上下文。同一行放"本轮看到的记忆"入口
+        // （PRD §4.1.5 记忆透明度）。
+        if (m.model != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
+            child: GestureDetector(
+              onTap: (m.injectedMemories?.isNotEmpty ?? false)
+                  ? () => _showInjectedMemories(m.injectedMemories!)
+                  : null,
+              child: Text(
+                (m.injectedMemories?.isNotEmpty ?? false)
+                    ? '${m.model} · 本轮看到了 ${m.injectedMemories!.length} 条记忆'
+                    : m.model!,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.grey.shade600,
+                  decoration: (m.injectedMemories?.isNotEmpty ?? false)
+                      ? TextDecoration.underline
+                      : null,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _showInjectedMemories(List<MemoryEntry> memories) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('这一轮看到的记忆'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: memories
+                .map((m) => ListTile(
+                      dense: true,
+                      leading: Text('[${m.type}]'),
+                      title: Text(m.content),
+                    ))
+                .toList(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('关闭')),
+        ],
       ),
     );
   }
@@ -227,7 +394,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
               child: TextField(
                 controller: _inputCtrl,
                 decoration: const InputDecoration(
-                  hintText: '说点什么，或者按住右边的麦克风…',
+                  hintText: '说点什么，或试试"提醒我10分钟后喝水"…',
                   border: OutlineInputBorder(),
                   contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
@@ -236,17 +403,11 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
             ),
             const SizedBox(width: 8),
             GestureDetector(
+              // 单击发送当前输入框里的文字；长按开始/结束语音。
+              onTap: _busy ? null : _send,
               onLongPressStart: (_) => _startRecording(),
               onLongPressEnd: (_) => _stopRecording(),
-              child: CircleAvatar(
-                backgroundColor: _recording ? Colors.redAccent : Colors.blueGrey,
-                child: const Icon(Icons.mic, color: Colors.white),
-              ),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              icon: const Icon(Icons.send),
-              onPressed: _busy ? null : _send,
+              child: PetMiniAvatar(active: _recording),
             ),
           ],
         ),

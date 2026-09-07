@@ -9,16 +9,19 @@ import 'package:sqlite3/sqlite3.dart';
 
 /// 记忆宠物的本地记忆库。
 ///
-/// v1 范围（对应方案文档阶段 1 的简化版）：只做一张 `memories` 表，字段按
-/// PRD §4.1.1 的 type 分类（profile / rule / fact），先不做 episode（对话
-/// 原文）和向量召回——记忆条数很少的时候，直接全量注入上下文比引入
-/// embedding pipeline 更简单可靠。等阶段 0 的端侧 embedding spike 验证通过
-/// 后再升级成向量召回（sqlite-vec 已经在 vec_spike.dart 验证过可行）。
+/// v1 范围：只做一张 `memories` 表，字段按 PRD §4.1.1 的 type 分类
+/// （profile / rule / fact），不做 episode（对话原文）、也不做向量召回
+/// ——记忆条数少的时候，直接全量注入上下文比引入 embedding pipeline 更
+/// 简单可靠。曾经验证过 sqlite-vec 在 Android 上能跑通（结论见
+/// docs/MemoryPet_Voice_Companion_Plan.md 阶段 0），但评估后判断这个版本
+/// 的 sqlite-vec 本质是暴力扫描、算法上不比未来量级下"Dart 里过一遍算
+/// cosine similarity"更快，反而多背负平台适配（iOS 无适配、模拟器/32位
+/// 机型无 .so）和手动维护二进制的成本，所以没有把它接入生产——真的需要
+/// 向量召回时，优先考虑纯 Dart 实现。
 ///
-/// 加密：复用 vec_spike.dart 验证过的 SQLCipher 方案（sqlcipher_flutter_libs
-/// + open.overrideFor）。密钥目前存在 AppPrefs 的 SharedPreferences 里（明文，
-/// 与现有 aiApiKey 同级），是已知的临时方案，后续要跟 aiApiKey 一起升级到
-/// flutter_secure_storage。
+/// 加密：SQLCipher 方案（sqlcipher_flutter_libs + open.overrideFor）。密钥
+/// 存在 flutter_secure_storage 里（AppPrefs.getOrCreateCompanionDbKey），
+/// 跟 aiApiKey 同级，不是明文。
 class MemoryType {
   static const profile = 'profile';
   static const rule = 'rule';

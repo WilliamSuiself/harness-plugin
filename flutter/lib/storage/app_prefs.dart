@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -44,21 +45,33 @@ class AppPrefs extends ChangeNotifier {
   static const _kDeviceId = 'device_id';
 
   // AI 辅助相关 key。
-  // 注意：API key 按用户当前选择存 SharedPreferences（和云密码同级），不安全但
-  // 沿用现有模式；后续如果想升级到 Keychain/Keystore，再加个 secure 版本。
   static const _kAiProvider = 'ai_provider';           // 'deepseek' | 'minimax'
-  static const _kAiApiKey = 'ai_api_key';              // 明文，按用户选型
   static const _kAiModel = 'ai_model';                 // 可选；空 = 用 provider 默认
   static const _kAiBaseUrl = 'ai_base_url';            // 可选；空 = 用 provider 默认
   static const _kAiCodewords = 'ai_codewords';         // JSON: ["狗狗", ...]
 
-  // 记忆宠物（companion）本地 SQLCipher 记忆库的加密密钥。跟 aiApiKey 一样
-  // 明文存在 SharedPreferences 里，是已知的临时方案（同一批将来一起升级到
-  // flutter_secure_storage）。首次启动时随机生成一次，之后固定不变——换了
-  // 就打不开旧的加密数据库了。
-  static const _kCompanionDbKey = 'companion_db_key';
+  // 下面两个字段之前明文存在 SharedPreferences 里，现在升级到
+  // flutter_secure_storage（Android Keystore / iOS Keychain）。旧 key 名
+  // 保留下来只是为了 [init] 里做一次性迁移：把老用户 SharedPreferences 里
+  // 的明文值读出来、写进安全存储、再从 SharedPreferences 删掉，读一次就
+  // 完成，之后这两个旧 key 在 SharedPreferences 里应该始终不存在。
+  static const _kAiApiKeyLegacy = 'ai_api_key';
+  static const _kCompanionDbKeyLegacy = 'companion_db_key';
+  static const _kAiApiKeySecure = 'ai_api_key';
+  static const _kCompanionDbKeySecure = 'companion_db_key';
+
+  // flutter_secure_storage 10.x 起 Android 端默认就是自定义 cipher 加密
+  // （旧的 EncryptedSharedPreferences 模式已废弃，库会自动迁移），不需要
+  // 再传 encryptedSharedPreferences 参数。
+  static const _secureStorage = FlutterSecureStorage();
 
   SharedPreferences? _prefs;
+  // aiApiKey 在代码里到处都是同步 getter 用法（AiService.complete() 等），
+  // 而 flutter_secure_storage 的 API 是纯异步的，没有 shared_preferences
+  // 插件那种"读一次缓存在内存里，之后同步取"的机制。这里在 init() 里手动
+  // 把安全存储的值预读进内存缓存，getter 保持同步不变，调用方完全无感。
+  String? _cachedAiApiKey;
+  String? _cachedCompanionDbKey;
 
   Future<SharedPreferences> _sp() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -66,11 +79,41 @@ class AppPrefs extends ChangeNotifier {
 
   /// 必须在使用前调用一次（main() 里 await 完成）。
   Future<void> init() async {
-    await _sp();
-    if ((await _sp()).getString(_kDeviceId) == null) {
-      await (await _sp()).setString(_kDeviceId, const Uuid().v4());
+    final sp = await _sp();
+    if (sp.getString(_kDeviceId) == null) {
+      await sp.setString(_kDeviceId, const Uuid().v4());
     }
+
+    _cachedAiApiKey = await _migrateToSecureStorage(
+      legacyPrefsKey: _kAiApiKeyLegacy,
+      secureKey: _kAiApiKeySecure,
+    );
+    _cachedCompanionDbKey = await _migrateToSecureStorage(
+      legacyPrefsKey: _kCompanionDbKeyLegacy,
+      secureKey: _kCompanionDbKeySecure,
+    );
+
     notifyListeners();
+  }
+
+  /// 一次性迁移辅助：安全存储里已经有值就直接用；没有的话看看
+  /// SharedPreferences 里是不是还留着老用户的明文值，有就迁过去并从明文里
+  /// 删除；两边都没有就返回 null。
+  Future<String?> _migrateToSecureStorage({
+    required String legacyPrefsKey,
+    required String secureKey,
+  }) async {
+    final existing = await _secureStorage.read(key: secureKey);
+    if (existing != null && existing.isNotEmpty) return existing;
+
+    final sp = await _sp();
+    final legacy = sp.getString(legacyPrefsKey);
+    if (legacy != null && legacy.isNotEmpty) {
+      await _secureStorage.write(key: secureKey, value: legacy);
+      await sp.remove(legacyPrefsKey);
+      return legacy;
+    }
+    return null;
   }
 
   String get serverUrl {
@@ -167,11 +210,7 @@ class AppPrefs extends ChangeNotifier {
     return AiProviderId.fromId(v);
   }
 
-  String? get aiApiKey {
-    final v = _prefs?.getString(_kAiApiKey);
-    if (v != null && v.isNotEmpty) return v;
-    return null;
-  }
+  String? get aiApiKey => _cachedAiApiKey;
 
   String? get aiModel {
     final v = _prefs?.getString(_kAiModel);
@@ -204,11 +243,12 @@ class AppPrefs extends ChangeNotifier {
   }
 
   Future<void> setAiApiKey(String? key) async {
-    final sp = await _sp();
     if (key == null || key.isEmpty) {
-      await sp.remove(_kAiApiKey);
+      await _secureStorage.delete(key: _kAiApiKeySecure);
+      _cachedAiApiKey = null;
     } else {
-      await sp.setString(_kAiApiKey, key);
+      await _secureStorage.write(key: _kAiApiKeySecure, value: key);
+      _cachedAiApiKey = key;
     }
     notifyListeners();
   }
@@ -247,13 +287,16 @@ class AppPrefs extends ChangeNotifier {
   // 记忆宠物（companion）字段
   // ---------------------------------------------------------------------------
 
-  /// 拿到（必要时生成并持久化）记忆库加密密钥。
+  /// 拿到（必要时生成并持久化）记忆库加密密钥。存在 flutter_secure_storage
+  /// 里（Android Keystore / iOS Keychain），[init] 里已经处理过老用户的
+  /// 明文迁移，这里只需要"缓存里没有就生成一个新的"。
   Future<String> getOrCreateCompanionDbKey() async {
-    final sp = await _sp();
-    final existing = sp.getString(_kCompanionDbKey);
-    if (existing != null && existing.isNotEmpty) return existing;
+    if (_cachedCompanionDbKey != null && _cachedCompanionDbKey!.isNotEmpty) {
+      return _cachedCompanionDbKey!;
+    }
     final generated = const Uuid().v4();
-    await sp.setString(_kCompanionDbKey, generated);
+    await _secureStorage.write(key: _kCompanionDbKeySecure, value: generated);
+    _cachedCompanionDbKey = generated;
     return generated;
   }
 }

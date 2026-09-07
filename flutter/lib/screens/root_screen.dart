@@ -7,14 +7,15 @@ import 'category_screen.dart';
 import 'editor_screen.dart';
 import 'me_screen.dart';
 import 'notes_screen.dart';
-import 'pet_screen.dart';
 
-/// 根级导航：4 个底栏屏（"暗语" / 知识库 / 笔记 / 我）。
+/// 根级导航：4 个底栏屏（"暗语" / 分类 / 笔记 / 我）。
 ///
 /// 设计参考：iOS Large Title + 扁平列表 + 底栏 active pill 高亮。
 ///
 /// 第一个底栏的名字取自 [AppPrefs.aiCodewords.first]（默认 "狗狗"），
 /// 用户在 Settings → AI 辅助里改暗语，底栏名会跟着变。
+/// 第一个 tab 的内容就是"陪伴"页，把原来独立的"陪伴"tab 整合进来，
+/// 删掉了原来 PetScreen 里的"AI 辅助"卡片/旧对话入口。
 class RootScreen extends StatefulWidget {
   final Widget Function(BuildContext, String assetPath)? petFrameBuilder;
   const RootScreen({super.key, this.petFrameBuilder});
@@ -47,10 +48,11 @@ class _RootScreenState extends State<RootScreen> {
 
     final tabs = <_TabSpec>[
       _TabSpec(
+        // 原来的"暗语"宠物页 + 陪伴对话页合并：第一个 tab 直接是 AI 陪伴。
         label: petName,
         icon: Icons.pets_outlined,
         activeIcon: Icons.pets,
-        screen: PetScreen(petFrameBuilder: widget.petFrameBuilder),
+        screen: CompanionHomeScreen(title: petName),
       ),
       _TabSpec(
         label: '分类',
@@ -66,17 +68,6 @@ class _RootScreenState extends State<RootScreen> {
           onAdd: () => _openEditor('new'),
           onEdit: (id) => _openEditor(id),
         ),
-      ),
-      _TabSpec(
-        // 底栏其它标签都是 2 字（"分类"/"笔记"）或 1 字（"我"），5 个 tab
-        // 挤在一起时用"记忆宠物"4 字会把 Row 撑溢出，改用 2 字。
-        // 叫"陪伴"而不是"宠物"，是为了跟第一个 tab（暗语/浮动宠物动画，
-        // 默认标签是用户自定义的暗语比如"狗狗"）区分开，避免两个 tab
-        // 看起来都叫"宠物"造成混淆。
-        label: '陪伴',
-        icon: Icons.favorite_outline,
-        activeIcon: Icons.favorite,
-        screen: const CompanionHomeScreen(),
       ),
       _TabSpec(
         label: '我',
@@ -162,6 +153,9 @@ class _PetBottomNav extends StatelessWidget {
     );
   }
 }
+
+// PetScreen 已下线，但保留这个 frameBuilder 签名，避免测试/旧调用点编译失败。
+typedef PetFrameBuilder = Widget Function(BuildContext, String);
 
 class _NavItem extends StatelessWidget {
   final _TabSpec spec;

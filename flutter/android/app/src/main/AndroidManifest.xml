@@ -6,6 +6,18 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 语音链路所需：麦克风录音（sherpa_onnx ASR）。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 提醒技能（flutter_local_notifications）所需。实测国产 ROM（OPPO/
+         ColorOS）上"不精确闹钟"经常被后台省电策略吞掉、根本不弹通知，
+         改用精确闹钟（AndroidScheduleMode.exactAllowWhileIdle）换取可靠
+         触发，代价是要在 Android 12+ 上额外申请这条特殊权限。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- 引导用户把本 app 加入电池优化白名单（ColorOS 等 OEM 定制系统的
+         后台限制是提醒不触发的主因之一，这条权限只是打开系统设置页用，
+         不会静默生效）。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application
         android:label="memorypets"
         android:name="${applicationName}"
@@ -38,6 +50,20 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- flutter_local_notifications：调度提醒 + 重启后重新调度所需的
+             receiver（提醒技能，见 companion/skills/reminder_service.dart）。 -->
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

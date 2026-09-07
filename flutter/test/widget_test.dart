@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:memorypets/ai/ai_service.dart';
 import 'package:memorypets/api/cloud_sync_api.dart';
 import 'package:memorypets/main.dart';
+import 'package:memorypets/companion/memory/memory_store.dart';
 import 'package:memorypets/session/vault_session.dart';
 import 'package:memorypets/storage/app_prefs.dart';
 import 'package:memorypets/storage/vault_blob_store.dart';
@@ -31,6 +32,9 @@ void main() {
       prefs: prefs,
     );
     final ai = AiService(prefs);
+    final companionMemoryStore = CompanionMemoryStore();
+    final companionDbKey = await prefs.getOrCreateCompanionDbKey();
+    await companionMemoryStore.open(companionDbKey);
 
     // widget test 里 Image.asset 会去找 PlatformAssetBundle 里的资源，
     // 默认测试环境里没有这些图片（实际资源由 `flutter run` / 真实 device 提供）。
@@ -44,6 +48,7 @@ void main() {
       session: session,
       sync: sync,
       ai: ai,
+      companionMemoryStore: companionMemoryStore,
       petFrameBuilder: mockPetFrame,
     ));
     // 不用 pumpAndSettle —— 宠物动画是 repeating 的，永远 settle 不下来。
@@ -58,12 +63,10 @@ void main() {
     expect(find.text('分类'), findsOneWidget);
     expect(find.text('我'), findsOneWidget);
 
-    // 切到"宠物" tab（底栏第一个），验证 PetScreen 能正常渲染而不抛异常
-    // ——这也是 didChangeDependencies() 预缓存修复要保护的具体场景：之前
-    // precacheImage() 在 initState() 里直接调用 MediaQuery，会在这里触发
-    // "dependOnInheritedWidgetOfExactType called before initState() completed"。
+    // 切到"宠物/暗语" tab（底栏第一个），现在就是陪伴页。默认暗语是"狗狗"，
+    // 所以顶栏标题和底栏第一个标签都显示"狗狗"，输入框也会渲染。
     await tester.tap(find.byIcon(Icons.pets_outlined));
     await tester.pump();
-    expect(find.textContaining('今天也要好好记下'), findsOneWidget);
+    expect(find.text('狗狗'), findsWidgets);
   });
 }
