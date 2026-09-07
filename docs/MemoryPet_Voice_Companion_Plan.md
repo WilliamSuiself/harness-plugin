@@ -179,6 +179,16 @@ Flutter 生态里这几项没有像原生 Android 那么成熟，必须先验证
 - `tts_pipeline.dart`：句子切分（标点 + 40 字强制切）→ 系统 TTS 分句合成 → 播放队列，首句尽快出声
 - 打断：按住说话按钮时立即停止当前播放
 
+> **提醒功能实测结论（2026-09-07，PHZ110 / ColorOS）**
+>
+> 实现：`reminder_intent.dart`（关键词+正则，不走 LLM）+ `reminder_service.dart`（`flutter_local_notifications` + `AndroidScheduleMode.exactAllowWhileIdle`，Manifest 已声明 `SCHEDULE_EXACT_ALARM` / `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）。
+>
+> 实测结果：**前台场景通知能准时弹出；退到后台后，ColorOS 会把闹钟推迟约 3 天**（`dumpsys alarm` 里 `adjustment=+2d23h`，即使电池白名单 + 精确闹钟权限都已授予）。这是 OPPO/ColorOS 的 OEM 级后台省电限制，标准 Android API 无法绕开。**必须用户在系统设置里手动开两项才能后台投递**：
+> 1. 设置 → 应用管理 → 记忆宠物 → 耗电管理 → 允许完全后台行为（或"允许后台运行"）
+> 2. 手机管家 → 自启动管理 → 记忆宠物 → 允许自启动
+>
+> 开完后实测后台投递成功（探针 `lib/dev/reminder_probe.dart` 验证，两条通知均准时弹出）。如果用户设备上没有这两项或开了仍不生效，则提醒功能只能接受"前台可靠、后台不可靠"的现状，或提示用户只在应用常驻时使用。
+
 ### 阶段 5：联调与验收（1 周）
 
 - 对照 PRD §8 验收标准逐条验证（换模型记忆不丢、5 轮上下文连贯、注入攻击拒绝执行、断网降级提示、审计日志可见等）
