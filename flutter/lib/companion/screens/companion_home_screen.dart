@@ -171,7 +171,18 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
 
   Future<void> _send() async {
     final text = _inputCtrl.text.trim();
-    if (text.isEmpty || _busy) return;
+    if (text.isEmpty) return;
+    if (_busy) {
+      // 正在等 LLM/TTS 时新消息不能直接丢——静默吞掉会让用户以为"卡死
+      // 了发不出去"（实测踩过这个坑）。给个明确的反馈。
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('我还在想上一条，等我说完再问~'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     _inputCtrl.clear();
 
     // 历史消息要在把这条新消息 push 进 _messages 之前截取，否则下面按角色
@@ -332,7 +343,20 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
               itemBuilder: (_, i) => _buildBubble(_messages[i]),
             ),
           ),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16, height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  SizedBox(width: 8),
+                  Text('正在思考…', style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            ),
           _buildInputBar(),
         ],
       ),

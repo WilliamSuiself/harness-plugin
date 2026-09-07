@@ -80,6 +80,18 @@ void main() {
       expect(hit.content, '睡觉');
     });
 
+    test('时间前置语序"一小时后提醒我"', () {
+      final hit = ReminderIntentDetector.detect('一小时后提醒我吃饭', now: morning)!;
+      expect(hit.when, morning.add(const Duration(hours: 1)));
+      expect(hit.content, '吃饭');
+    });
+
+    test('时间前置语序"10分钟后提醒我"', () {
+      final hit = ReminderIntentDetector.detect('10分钟后提醒我喝水', now: morning)!;
+      expect(hit.when, morning.add(const Duration(minutes: 10)));
+      expect(hit.content, '喝水');
+    });
+
     test('晚上时间"二十点十五分"', () {
       final hit = ReminderIntentDetector.detect('提醒我明天二十点十五分锻炼', now: morning)!;
       expect(hit.when, DateTime(2026, 9, 5, 20, 15));

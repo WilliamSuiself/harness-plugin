@@ -73,6 +73,27 @@ class ReminderIntentDetector {
 
   static ReminderIntentHit? detect(String text, {DateTime? now}) {
     final trimmed = text.trim();
+
+    // 时间前置语序："一小时后提醒我吃饭" / "10分钟后提醒我喝水" /
+    // "半小时后提醒我锻炼"。触发词在中间，相对时间在前——单独处理。
+    // 注意这里同样要触发词出现（"提醒"/"叫我"），避免把"一小时后吃饭"
+    // 这种只是陈述的句子误吞。
+    final midMatch = RegExp(
+      r'^([\d一两二三四五六七八九十半]+)\s*(分钟|小时)\s*后\s*[，,]?\s*(提醒我|叫我|提醒)\s*[，,：:]?\s*(.+)$',
+    ).firstMatch(trimmed);
+    if (midMatch != null) {
+      final amountStr = midMatch.group(1)!;
+      final amount = _parseAmount(amountStr);
+      final unit = midMatch.group(2)!;
+      final content = midMatch.group(4)!.trim();
+      if (amount == null || content.isEmpty) return null;
+      final n0 = now ?? DateTime.now();
+      final when = unit == '分钟' || (unit == '小时' && amountStr == '半')
+          ? n0.add(Duration(minutes: amount))
+          : n0.add(Duration(hours: amount));
+      return ReminderIntentHit(when: when, content: content);
+    }
+
     final triggerMatch = _triggerPattern.firstMatch(trimmed);
     if (triggerMatch == null) return null;
     final rest = trimmed.substring(triggerMatch.end).trim();
