@@ -26,12 +26,13 @@ class ReminderIntentDetector {
     '六': 6, '七': 7, '八': 8, '九': 9, '十': 10,
   };
 
-  /// 把"10"或"一"/"十"这类阿拉伯数字/中文数字（限 1-10，够日常提醒用）
-  /// 解析成 int；都解析不出来返回 null。
+  /// 把"10"或"一"/"十五"/"二十"这类阿拉伯数字/中文数字解析成 int；
+  /// 都解析不出来返回 null。单位是"小时"时单独处理"半"（"半小时"=30 分钟），
+  /// 其它情况交给 _parseHourOrMinute（支持到 59，够日常提醒用）。
   static int? _parseAmount(String s) {
     final n = int.tryParse(s);
     if (n != null) return n;
-    return _chineseDigits[s];
+    return _chineseDigits[s] ?? _parseHourOrMinute(s);
   }
 
   static const _chineseUnitDigits = {
@@ -57,6 +58,16 @@ class ReminderIntentDetector {
       final ones = onesChar.isEmpty ? 0 : (_chineseUnitDigits[onesChar] ?? 0);
       return tens * 10 + ones;
     }
+    // 没有"十"的多字符表达（"零五"、"二五"）：逐位拼接，十位在前。
+    if (s.length >= 2) {
+      var value = 0;
+      for (final ch in s.split('')) {
+        final d = _chineseUnitDigits[ch];
+        if (d == null) return null;
+        value = value * 10 + d;
+      }
+      return value;
+    }
     return null;
   }
 
@@ -69,15 +80,17 @@ class ReminderIntentDetector {
 
     final n = now ?? DateTime.now();
 
-    // 相对时间："10分钟后 XXX" / "一分钟后 XXX" / "2小时后 XXX"
+    // 相对时间："10分钟后 XXX" / "一分钟后 XXX" / "2小时后 XXX" / "半小时后 XXX"
     final relMatch =
-        RegExp(r'^([\d一两二三四五六七八九十]+)\s*(分钟|小时)\s*后\s*[，,：:]?\s*(.+)$').firstMatch(rest);
+        RegExp(r'^([\d一两二三四五六七八九十半]+)\s*(分钟|小时)\s*后\s*[，,：:]?\s*(.+)$').firstMatch(rest);
     if (relMatch != null) {
-      final amount = _parseAmount(relMatch.group(1)!);
+      final amountStr = relMatch.group(1)!;
+      final amount = _parseAmount(amountStr);
       final unit = relMatch.group(2)!;
       final content = relMatch.group(3)!.trim();
       if (amount == null || content.isEmpty) return null;
-      final when = unit == '分钟'
+      // "半小时"口语里就是 30 分钟，不是 30 小时——单独处理这个特例。
+      final when = unit == '分钟' || (unit == '小时' && amountStr == '半')
           ? n.add(Duration(minutes: amount))
           : n.add(Duration(hours: amount));
       return ReminderIntentHit(when: when, content: content);
@@ -89,7 +102,7 @@ class ReminderIntentDetector {
     // 注意：[点:：] 不做成可选——如果允许没有任何时间标记就把开头数字当成
     // 小时，"提醒我3件事要做"这种压根不是在报时间的句子也会被误吞。
     final absMatch = RegExp(
-      r'^(今天|明天)?\s*([\d零〇一二两三四五六七八九十]{1,3})[点:：]([\d零〇一二两三四五六七八九十半]{0,3})\s*[，,：:]?\s*(.+)$',
+      r'^(今天|明天)?\s*([\d零〇一二两三四五六七八九十]{1,3})[点:：]([\d零〇一二两三四五六七八九十半]{0,3})分?\s*[，,：:]?\s*(.+)$',
     ).firstMatch(rest);
     if (absMatch != null) {
       final dayOffset = absMatch.group(1) == '明天' ? 1 : 0;
