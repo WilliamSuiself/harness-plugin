@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -37,6 +38,16 @@ class ReminderService {
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
   static int _nextId = 1000; // 跟 companion 其它通知 id 分开一个区段
+
+  /// 应用内提醒通道：App 进程活着（前台/未被冻结）时，到点由这里的 Timer
+  /// 直接把提醒内容推给 UI 层（弹卡片 + TTS 朗读），不经过系统通知。
+  /// 实测 ColorOS 上系统通知会被各种省电/静音策略吞掉或延迟，这条通道
+  /// 是唯一 100% 可控的"用户一定看得到"路径——代价是进程死了就不触发，
+  /// 所以系统通知仍然保留作为后台兜底。
+  static final _dueInApp = StreamController<String>.broadcast();
+
+  /// 到点的提醒内容流（App 进程内触发）。订阅方负责弹 UI。
+  static Stream<String> get dueRemindersInApp => _dueInApp.stream;
 
   static Future<void> _ensureInit() async {
     if (_initialized) return;
@@ -106,6 +117,10 @@ class ReminderService {
       channelDescription: '你让记忆宠物帮你设置的提醒',
       importance: Importance.high,
       priority: Priority.high,
+      // 闹钟式提醒：锁屏/熄屏时也全屏弹出来，而不是只闪一下横幅就收进
+      // 通知栏（实测 ColorOS 上横幅几秒就消失，用户很容易错过）。
+      fullScreenIntent: true,
+      category: AndroidNotificationCategory.alarm,
     );
     const details = NotificationDetails(
       android: androidDetails,
@@ -143,6 +158,13 @@ class ReminderService {
       );
     }
     _nextId++;
+
+    // 应用内通道：进程活着时到点直接发内容给 UI。App 被系统杀掉/冻结时
+    // 这个 Timer 不会跑（那时就靠上面的系统通知兜底）。
+    final delay = when.difference(DateTime.now());
+    if (!delay.isNegative) {
+      Timer(delay, () => _dueInApp.add(content));
+    }
 
     final pending = await _plugin.pendingNotificationRequests();
     // ignore: avoid_print

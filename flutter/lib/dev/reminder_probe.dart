@@ -27,6 +27,12 @@ Future<void> main() async {
   // ignore: avoid_print
   print('[probe] scheduled rel=$relWhen (exact=$r1), abs=$absWhen (exact=$r2)');
 
+  // 订阅应用内提醒通道，验证进程内 Timer 到点是否触发（不依赖系统通知）。
+  ReminderService.dueRemindersInApp.listen((content) {
+    // ignore: avoid_print
+    print('[probe] in-app reminder fired: $content at ${DateTime.now()}');
+  });
+
   runApp(const MaterialApp(
     home: Scaffold(body: Center(child: Text('Reminder probe running'))),
   ));

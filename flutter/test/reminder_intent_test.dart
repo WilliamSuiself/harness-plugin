@@ -84,6 +84,12 @@ void main() {
       final hit = ReminderIntentDetector.detect('提醒我明天二十点十五分锻炼', now: morning)!;
       expect(hit.when, DateTime(2026, 9, 5, 20, 15));
     });
+
+    test('"点钟"后缀不混入内容', () {
+      final hit = ReminderIntentDetector.detect('提醒我十点钟去吃饭', now: morning)!;
+      expect(hit.when, DateTime(2026, 9, 4, 10, 0));
+      expect(hit.content, '去吃饭');
+    });
   });
 
   group('非法/不应误触发的输入', () {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -60,13 +62,43 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     exactAlarmGranted: true,
     batteryOptimizationIgnored: true,
   );
+  StreamSubscription<String>? _reminderSub;
+
+  @override
+  void initState() {
+    super.initState();
+    // 应用内提醒通道：App 活着时到点直接在这里弹卡片 + TTS 朗读，
+    // 不依赖系统通知能不能弹出来（见 reminder_service.dart 的说明）。
+    _reminderSub = ReminderService.dueRemindersInApp.listen(_showInAppReminder);
+  }
 
   @override
   void dispose() {
+    _reminderSub?.cancel();
     _asr.dispose();
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _showInAppReminder(String content) {
+    if (!mounted) return;
+    // 打断当前播放的 TTS，让"到点提醒"优先出声。
+    _tts.stop();
+    _tts.speak('到时间啦，提醒你：$content');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('到时间啦'),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('知道啦'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _scrollToBottom() {
