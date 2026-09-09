@@ -35,7 +35,54 @@ const STATES = {
     frames: Array.from({ length: 18 }, (_, i) => String(i + 3).padStart(2, '0') + '.png'),
     fps: 6,
   },
+  // ── 场景化"反应"素材（跟 Flutter 陪伴模块 pet_reaction.dart 同一批图）──
+  // 不参与下面 IDLE_MOODS 的随机换心情循环，只在对应动作触发时显示：
+  //   checking    — 云同步进行中（盯着手机等消息），持续到 cloudSyncing 结束
+  //   noting      — 正在保存条目（拿笔记本写字），持续到 adding 结束
+  //   reading     — 右侧详情区正在查看一条已有条目（翻书），只读、非编辑态
+  //   notified    — 条目保存成功后的一次性反应（拿手机开心大笑），几秒后
+  //                 自动回到之前的心情
+  //   reminderSet — 云同步成功后的一次性反应（跟 notified 同主题的另一份
+  //                 素材，用来区分"本地保存成功"和"云同步成功"这两个不同
+  //                 瞬间——参考 Flutter 端"设置提醒成功"vs"提醒触发"的拆法）
+  checking: {
+    label: '同步中',
+    prefix: '/memorypets-assets/checking/',
+    frames: Array.from({ length: 13 }, (_, i) => String(i + 1).padStart(2, '0') + '.png'),
+    fps: 8,
+  },
+  noting: {
+    label: '记笔记',
+    prefix: '/memorypets-assets/noting/',
+    frames: Array.from({ length: 17 }, (_, i) => String(i + 1).padStart(2, '0') + '.png'),
+    fps: 10,
+  },
+  reading: {
+    label: '翻阅',
+    prefix: '/memorypets-assets/reading/',
+    frames: Array.from({ length: 10 }, (_, i) => String(i + 1).padStart(2, '0') + '.png'),
+    fps: 8,
+  },
+  notified: {
+    label: '开心',
+    prefix: '/memorypets-assets/notified/',
+    frames: Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0') + '.png'),
+    fps: 12,
+  },
+  reminderSet: {
+    label: '开心2',
+    prefix: '/memorypets-assets/reminderSet/',
+    frames: Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0') + '.png'),
+    fps: 12,
+  },
 };
+
+// 只有这几个心情参与"每隔一段随机时间自动切换"的闲置循环——场景化反应
+// 素材（checking/noting/reading/notified/reminderSet）由具体动作驱动，
+// 不应该在用户什么都没做的时候随机冒出来。
+const IDLE_MOODS = ['standing', 'thinking', 'waiting', 'sleeping'];
+// 保存/同步成功后短暂"开心"一下就自动收回的时长。
+const REACTION_FLASH_MS = 2200;
 
 const h = React.createElement;
 
@@ -279,7 +326,7 @@ function ShellOverlayComponent() {
   // gateOpen（用户正在输入暗语）时 effectiveState 会强制覆盖成 "thinking"，
   // 这里的随机切换互不冲突，只是决定 gate 关闭时默认显示哪个心情。
   React.useEffect(() => {
-    const keys = Object.keys(STATES);
+    const keys = IDLE_MOODS;
     if (keys.length < 2) return () => {};
     let timer;
     const scheduleNext = () => {
@@ -294,6 +341,23 @@ function ShellOverlayComponent() {
     };
     scheduleNext();
     return () => clearTimeout(timer);
+  }, []);
+
+  // 一次性"反应"心情（保存/同步成功后短暂开心一下，见 flashReaction）。
+  // 用 ref 存 timer 而不是让每次调用都读闭包里的旧 timer，避免连续两次
+  // 触发时 setTimeout 之间互相踩掉导致提前收回或收不回。
+  const [reactionKey, setReactionKey] = React.useState(null);
+  const reactionTimerRef = React.useRef(null);
+  const flashReaction = React.useCallback((key) => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    setReactionKey(key);
+    reactionTimerRef.current = setTimeout(() => {
+      setReactionKey(null);
+      reactionTimerRef.current = null;
+    }, REACTION_FLASH_MS);
+  }, []);
+  React.useEffect(() => () => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
   React.useEffect(() => {
@@ -595,6 +659,7 @@ function ShellOverlayComponent() {
             : '已与云端合并（双方新增/修改都保留，不会互相覆盖）。',
         };
         setCloudMessage(messages[data.action] || '同步完成。');
+        flashReaction('reminderSet');
       })
       .catch((e) => setCloudMessage(e.message || '同步失败'))
       .finally(() => setCloudSyncing(false));
@@ -722,6 +787,9 @@ function ShellOverlayComponent() {
           setFormValue('');
         } else {
           cancelForm();
+          // 只在"完整保存"（非快速创建的中间态）之后才闪一下开心反应——
+          // 快速创建后紧接着还要手动填内容，那一步还没真的"记完"。
+          flashReaction('notified');
         }
       })
       .catch((e) => setError(e.message || '保存失败'))
@@ -789,7 +857,26 @@ function ShellOverlayComponent() {
   // word into the dsh composer the pet switches to "thinking" and glows so
   // the UI surfaces the activation. When the user submits, the pet returns
   // to "waiting" automatically (next state change wins).
-  const effectiveState = gateOpen ? 'thinking' : stateKey;
+  //
+  // Priority (highest first) — each of these overrides the idle random
+  // mood while it applies, then falls back to the next one down:
+  //   1. gateOpen      — 用户正在输入暗语（最高优先级，跟原来一样）
+  //   2. reactionKey   — 保存/同步成功的一次性反应（flashReaction 触发）
+  //   3. cloudSyncing  — 云同步进行中
+  //   4. adding        — 正在保存条目
+  //   5. viewingId 且未在编辑 —— 正在查看一条已有条目详情
+  //   6. stateKey      — 闲置随机心情
+  const effectiveState = gateOpen
+    ? 'thinking'
+    : reactionKey
+    ? reactionKey
+    : cloudSyncing
+    ? 'checking'
+    : adding
+    ? 'noting'
+    : (viewingId && sidebarFormMode !== 'edit')
+    ? 'reading'
+    : stateKey;
   const finalImgSrc = useAnimationFrame(effectiveState) || imgSrc;
 
   const panelStyle = {

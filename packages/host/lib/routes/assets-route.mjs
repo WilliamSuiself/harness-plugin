@@ -14,7 +14,14 @@ import { existsSync, lstatSync, readFile, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 
 const ASSETS_PREFIX = '/memorypets-assets';
-const ALLOWED_MOODS = new Set(['standing', 'thinking', 'waiting', 'sleeping']);
+// standing/thinking/waiting/sleeping：随机切换的"闲置心情"。notified/
+// reminderSet/checking/noting/reading：场景化反应素材（保存成功/云同步中/
+// 正在写笔记/查看条目……），跟 Flutter 端 pet_reaction.dart 用的是同一套
+// 图，语义映射见 packages/client/lib/client.mjs 里 STATES 上方的注释。
+const ALLOWED_MOODS = new Set([
+  'standing', 'thinking', 'waiting', 'sleeping',
+  'notified', 'reminderSet', 'checking', 'noting', 'reading',
+]);
 
 function safeJoin(assetsRoot, rel) {
   const fsPath = join(assetsRoot, ...rel);
