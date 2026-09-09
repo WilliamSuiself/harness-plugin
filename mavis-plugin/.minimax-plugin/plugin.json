@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "memory-pets",
+  "displayName": "MemoryPets Encrypted Notebook",
+  "version": "0.1.0",
+  "description": "End-to-end encrypted local notebook (notes + credentials) with PBKDF2 + AES-GCM. 10 tools: status, unlock, setup, lock, list, upsert, remove, reveal, export, list_categories.",
+  "author": "suiyunhai",
+  "icon": "icon.png",
+  "category": "Productivity",
+  "exampleQueries": [
+    "Unlock my MemoryPets vault so we can keep working.",
+    "Save a note in MemoryPets: 'Pick up dry cleaning tomorrow' tagged personal.",
+    "List everything in my MemoryPets notebook right now.",
+    "Reveal the API key labeled 'github-pat' from MemoryPets.",
+    "Export the full MemoryPets notebook as Markdown so I can back it up."
+  ],
+  "apps": [],
+  "mcpServers": ["servers.mcp.json"],
+  "skills": ["skills/memory-pets/SKILL.md"]
+}

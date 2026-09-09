@@ -1,0 +1,19 @@
+{
+  "name": "memory-pets-mcp-server",
+  "version": "0.1.0",
+  "description": "MCP stdio server for the MemoryPets encrypted notebook (Mavis Plugin V1).",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "memory-pets-mcp-server": "./server.mjs"
+  },
+  "main": "./server.mjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node ./server.mjs",
+    "check": "node --check ./server.mjs && node --check ./vault.mjs && node --check ./operations.mjs && node --check ./crypto.mjs"
+  },
+  "license": "MIT"
+}

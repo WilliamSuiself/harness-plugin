@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "mcpServers": {
+    "memory-pets": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["./mcp-server/server.mjs"],
+      "env": {},
+      "description": "Encrypted notebook (notes, profiles, credentials) backed by a local AES-GCM vault with PBKDF2-derived master key.",
+      "timeout": 30000
+    }
+  }
+}
