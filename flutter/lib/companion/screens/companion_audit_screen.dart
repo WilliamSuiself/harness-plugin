@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../audit/audit_log_store.dart';
+import '../widgets/pet_reaction.dart';
 
 /// 审计日志页：PRD §5.2，本地记录每次 LLM 调用的时间/模型/记忆注入数量。
 /// v1 只存内存（见 audit_log_store.dart 顶部注释），关掉 App 就清空。
@@ -14,7 +15,20 @@ class CompanionAuditScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('审计日志')),
       body: entries.isEmpty
-          ? const Center(child: Text('还没有对话记录'))
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const PetReaction(
+                    folder: 'reading',
+                    frameCount: PetReactionFrames.reading,
+                    size: 120,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('还没有对话记录'),
+                ],
+              ),
+            )
           : ListView.separated(
               itemCount: entries.length,
               separatorBuilder: (_, __) => const Divider(height: 1),

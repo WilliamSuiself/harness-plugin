@@ -16,6 +16,7 @@ import 'companion_audit_screen.dart';
 import 'companion_memory_screen.dart';
 import '../../ai/models.dart' as ai_models;
 import '../../widgets/pet_mini_avatar.dart';
+import '../widgets/pet_reaction.dart';
 
 class _ChatBubble {
   final String role; // user / assistant / system
@@ -24,7 +25,17 @@ class _ChatBubble {
   // （PRD"模型是过客"+"这轮对话它看到了什么"的可见性要求）。
   final String? model;
   final List<MemoryEntry>? injectedMemories;
-  const _ChatBubble(this.role, this.text, {this.model, this.injectedMemories});
+  // 提醒"设置成功"这一类 system 消息才会有：在气泡里配一个小的宠物反应
+  // 动图（见 pet_reaction.dart 顶部素材说明），比纯文字更有"它真的记下来
+  // 了"的反馈感。
+  final bool showReminderSetReaction;
+  const _ChatBubble(
+    this.role,
+    this.text, {
+    this.model,
+    this.injectedMemories,
+    this.showReminderSetReaction = false,
+  });
 }
 
 /// 记忆宠物对话主界面：文字/语音输入 + 文字/语音输出 + "记住"直达。
@@ -90,7 +101,20 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('到时间啦'),
-        content: Text(content),
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            const PetReaction(
+              folder: 'notified',
+              frameCount: PetReactionFrames.notified,
+              size: 72,
+              duration: Duration(seconds: 2),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(content)),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
@@ -217,7 +241,9 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
         if (!usedExact) {
           reply += '。提醒可能因系统后台限制被延迟，建议开权限。';
         }
-        setState(() => _messages.add(_ChatBubble('system', reply)));
+        setState(() => _messages.add(
+              _ChatBubble('system', reply, showReminderSetReaction: true),
+            ));
         _scrollToBottom();
         await _tts.speak(reply);
       } catch (e, st) {
@@ -348,12 +374,14 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 16, height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                  PetReaction(
+                    folder: 'checking',
+                    frameCount: PetReactionFrames.checking,
+                    size: 28,
+                    duration: Duration(milliseconds: 1500),
                   ),
                   SizedBox(width: 8),
-                  Text('正在思考…', style: TextStyle(fontSize: 12)),
+                  Text('正在想…', style: TextStyle(fontSize: 12)),
                 ],
               ),
             ),
@@ -384,7 +412,21 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             constraints: const BoxConstraints(maxWidth: 280),
             decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-            child: Text(m.text),
+            child: m.showReminderSetReaction
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const PetReaction(
+                        folder: 'reminder_set',
+                        frameCount: PetReactionFrames.reminderSet,
+                        size: 36,
+                        duration: Duration(seconds: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(m.text)),
+                    ],
+                  )
+                : Text(m.text),
           ),
         ),
         // "模型是过客"：每条 assistant 消息标注生成它的模型名，用户能直观

@@ -123,7 +123,10 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # Pet sprite sheets: standing / thinking / waiting / sleeping.
+  # Pet sprite sheets: standing / thinking / waiting / sleeping (原始"暗语"
+  # 页宠物心情) + notified / reminder_set / checking / noting / reading
+  # （陪伴模块场景化反应，见 lib/companion/widgets/pet_reaction.dart 的
+  # 帧号常量和各调用点注释）。
   # Folders (not files) so any new frame dropped in is picked up on rebuild.
   assets:
     - assets/icon.png
@@ -131,6 +134,11 @@ flutter:
     - assets/thinking/
     - assets/waiting/
     - assets/sleeping/
+    - assets/notified/
+    - assets/reminder_set/
+    - assets/checking/
+    - assets/noting/
+    - assets/reading/
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../memory/memory_store.dart';
+import '../widgets/pet_reaction.dart';
 
 /// 记忆管理页：列表 + 删除。对应 PRD §4.1.5"记忆主权"里最基础的一条——
 /// 用户能看见 App 记住了什么、能删。v1 先不做编辑/搜索/按类型分组筛选、
@@ -34,7 +35,20 @@ class _CompanionMemoryScreenState extends State<CompanionMemoryScreen> {
         ],
       ),
       body: entries.isEmpty
-          ? const Center(child: Text('还没有记住任何事情\n对它说"记住……"试试看'))
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const PetReaction(
+                    folder: 'noting',
+                    frameCount: PetReactionFrames.noting,
+                    size: 120,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('还没有记住任何事情\n对它说"记住……"试试看', textAlign: TextAlign.center),
+                ],
+              ),
+            )
           : ListView.separated(
               itemCount: entries.length,
               separatorBuilder: (_, __) => const Divider(height: 1),
