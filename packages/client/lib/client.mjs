@@ -318,6 +318,20 @@ function ShellOverlayComponent() {
   const [cloudPassword, setCloudPassword] = React.useState('');
   const [cloudSyncing, setCloudSyncing] = React.useState(false);
   const [cloudMessage, setCloudMessage] = React.useState(null);
+  // 定时自动同步：偏好只存本机 localStorage（跟保险柜数据无关，不需要走
+  // host 的加密快照），默认关闭、间隔 15 分钟。
+  const [autoSyncEnabled, setAutoSyncEnabled] = React.useState(() => {
+    try { return localStorage.getItem('memorypets.autoSync.enabled') === '1'; }
+    catch { return false; }
+  });
+  const [autoSyncMinutes, setAutoSyncMinutes] = React.useState(() => {
+    try { return Number(localStorage.getItem('memorypets.autoSync.minutes')) || 15; }
+    catch { return 15; }
+  });
+  // 窄面板条目列表默认折叠成标题——只有用户点开的那几条会展开显示全文。
+  const [expandedIds, setExpandedIds] = React.useState([]);
+  const toggleExpanded = (id) => setExpandedIds((prev) =>
+    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   const imgSrc = useAnimationFrame(stateKey);
   useCodeWordDetector(codeWords);
 
@@ -665,6 +679,28 @@ function ShellOverlayComponent() {
       .finally(() => setCloudSyncing(false));
   };
 
+  // 定时自动同步。ref 而不是直接把 handleCloudSync 传给 setInterval，是
+  // 因为 handleCloudSync 每次渲染都是新的函数（闭包捕获了当次的
+  // cloudSyncing/cloudStatus），直接传会让 interval 里永远用着首次挂载
+  // 那一刻的旧闭包，看不到之后的登录状态变化。ref 保证 interval 触发时
+  // 总是调用"最新一次渲染"生成的那个版本。
+  const handleCloudSyncRef = React.useRef(handleCloudSync);
+  handleCloudSyncRef.current = handleCloudSync;
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem('memorypets.autoSync.enabled', autoSyncEnabled ? '1' : '0');
+      localStorage.setItem('memorypets.autoSync.minutes', String(autoSyncMinutes));
+    } catch { /* localStorage 不可用（隐私模式等）就静默放弃持久化 */ }
+  }, [autoSyncEnabled, autoSyncMinutes]);
+
+  React.useEffect(() => {
+    if (!autoSyncEnabled || !unlocked || !cloudStatus.loggedIn) return () => {};
+    const ms = Math.max(1, Number(autoSyncMinutes) || 15) * 60 * 1000;
+    const timer = setInterval(() => handleCloudSyncRef.current(), ms);
+    return () => clearInterval(timer);
+  }, [autoSyncEnabled, autoSyncMinutes, unlocked, cloudStatus.loggedIn]);
+
   const handleAddCategory = () => {
     setError(null);
     const name = newCategoryName.trim();
@@ -979,11 +1015,50 @@ function ShellOverlayComponent() {
         : null,
     ),
     h(
-      'button',
-      { style: btnGhost, onClick: () => requestRemove(e) },
-      '删除',
+      'div',
+      { style: { display: 'flex', gap: 4, flexShrink: 0 } },
+      // 折叠按钮只在窄面板（默认折叠列表，见下面 collapsedRow）里需要——
+      // 全屏笔记本走另一套左侧标题列表 + 右侧详情区，不会调这个分支。
+      h('button', { style: btnGhost, onClick: () => toggleExpanded(e.id), title: '收起' }, '▾'),
+      h('button', { style: btnGhost, onClick: () => requestRemove(e) }, '删除'),
     ),
   );
+
+  // 窄面板条目列表默认态：只显示标题，点标题展开成上面的 entryRow 全文
+  // （用户原话："我对哪个感兴趣我来手动展开"）。删除按钮直接留在折叠行上，
+  // 不用先展开才能删。
+  const collapsedRow = (e) =>
+    h(
+      'div',
+      {
+        key: e.id,
+        style: {
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '5px 8px',
+          borderRadius: 8,
+          background: 'rgba(99,102,241,0.06)',
+          marginBottom: 6,
+          gap: 8,
+        },
+      },
+      h(
+        'div',
+        {
+          style: { minWidth: 0, flex: 1, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', overflow: 'hidden' },
+          onClick: () => toggleExpanded(e.id),
+          title: '点击展开',
+        },
+        h('span', { style: { fontSize: 10, color: '#9ca3af', flexShrink: 0 } }, '▸'),
+        h(
+          'span',
+          { style: { fontSize: 12, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+          `${e.kind === 'credential' ? '🔒' : '📝'} ${e.label}`,
+        ),
+      ),
+      h('button', { style: btnGhost, onClick: () => requestRemove(e) }, '删除'),
+    );
 
   // Entries visible in the expanded notebook: filtered by the selected
   // category (matches entry.tags, case-insensitively) and by the free-text
@@ -1166,8 +1241,98 @@ return h(
                   : h('span', null, '（默认）'),
               ),
             ),
+            // ── 云同步：挪到最上面（原来放在"安全设置"最后一项，得滚到底才
+            // 摸得到"立即同步"按钮）。常驻一行快捷同步按钮 + 一个"账号设置"
+            // 折叠区（登录/注册表单、退出账号、定时自动同步开关）。
+            h(
+              'div',
+              {
+                style: {
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  gap: 6, marginBottom: 8, padding: '6px 8px', borderRadius: 8,
+                  background: 'rgba(99,102,241,0.06)', flexWrap: 'wrap',
+                },
+              },
+              h(
+                'div',
+                { style: { fontSize: 12, color: '#374151', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' } },
+                cloudStatus.loggedIn
+                  ? `☁️ ${cloudStatus.username || ''}${autoSyncEnabled ? ` · 每${autoSyncMinutes}分钟自动同步` : ''}`
+                  : '☁️ 未登录云同步',
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', gap: 6, flexShrink: 0 } },
+                cloudStatus.loggedIn &&
+                  h('button', {
+                    style: { ...btnStyle, opacity: cloudSyncing ? 0.6 : 1, cursor: cloudSyncing ? 'wait' : 'pointer' },
+                    onClick: handleCloudSync,
+                    disabled: cloudSyncing,
+                  }, cloudSyncing ? '同步中…' : '立即同步'),
+                h('button', { style: btnGhost, onClick: () => setShowCloudSync((v) => !v) }, showCloudSync ? '收起' : (cloudStatus.loggedIn ? '账号设置' : '登录/注册')),
+              ),
+            ),
+            showCloudSync &&
+              h(
+                'div',
+                { style: { borderRadius: 8, background: 'rgba(0,0,0,0.02)', padding: 8, marginBottom: 8 } },
+                h('div', { style: { color: '#6b7280', fontSize: 11, marginBottom: 6 } },
+                  '云端只存储加密后的密文，绝不接触主密码或明文内容。云账号密码与主密码是两个独立的密钥，可用于在手机 App 上登录同一账号做多端同步。'),
+                cloudStatus.loggedIn
+                  ? h(React.Fragment, null,
+                      h('div', { style: { fontSize: 12, color: '#111827', marginBottom: 6 } },
+                        `已登录：${cloudStatus.username || ''} @ ${cloudStatus.serverUrl || ''}`),
+                      h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 6, cursor: 'pointer' } },
+                        h('input', {
+                          type: 'checkbox',
+                          checked: autoSyncEnabled,
+                          onChange: (ev) => setAutoSyncEnabled(ev.target.checked),
+                        }),
+                        '定时自动同步，每',
+                        h('select', {
+                          style: { padding: '2px 4px', borderRadius: 4, border: '1px solid rgba(0,0,0,0.15)' },
+                          value: autoSyncMinutes,
+                          disabled: !autoSyncEnabled,
+                          onChange: (ev) => setAutoSyncMinutes(Number(ev.target.value)),
+                          onClick: (ev) => ev.stopPropagation(),
+                        },
+                          [5, 15, 30, 60].map((m) => h('option', { key: m, value: m }, m)),
+                        ),
+                        '分钟',
+                      ),
+                      h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                        h('button', { style: btnGhost, onClick: handleCloudLogout }, '退出云账号'),
+                      ),
+                    )
+                  : h(React.Fragment, null,
+                      h('input', {
+                        style: inputStyle,
+                        placeholder: '同步服务器地址，例如 https://sync.example.com',
+                        value: cloudServerUrl,
+                        onChange: (ev) => setCloudServerUrl(ev.target.value),
+                      }),
+                      h('input', {
+                        style: inputStyle,
+                        placeholder: '云账号（3-64位字母/数字/._@-）',
+                        value: cloudUsername,
+                        onChange: (ev) => setCloudUsername(ev.target.value),
+                      }),
+                      h('input', {
+                        style: inputStyle,
+                        type: 'password',
+                        placeholder: '云账号密码（至少8个字符，与主密码不同）',
+                        value: cloudPassword,
+                        onChange: (ev) => setCloudPassword(ev.target.value),
+                      }),
+                      h('div', { style: { display: 'flex', gap: 6 } },
+                        h('button', { style: btnStyle, onClick: handleCloudLogin }, '登录'),
+                        h('button', { style: btnGhost, onClick: handleCloudRegister }, '注册新账号'),
+                      ),
+                    ),
+                cloudMessage && h('div', { style: { fontSize: 11, color: '#6b7280', marginTop: 6 } }, cloudMessage),
+              ),
             entries.length
-              ? h('div', null, entries.map((e) => entryRow(e)))
+              ? h('div', null, entries.map((e) => (expandedIds.includes(e.id) ? entryRow(e) : collapsedRow(e))))
               : h('div', { style: { color: '#6b7280', marginBottom: 10 } }, '还没有条目。窄面板放不下整本笔记，点上面的"展开笔记本"按分类浏览全部内容。'),
             h(
               'div',
@@ -1263,58 +1428,6 @@ return h(
                       onChange: (ev) => setEnableEncPwd2(ev.target.value),
                     }),
                     h('button', { style: btnStyle, onClick: handleEnableEncryption }, '启用加密'),
-                  ),
-              ),
-              h(
-                'div',
-                { style: { borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: 8, marginTop: 8 } },
-                h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 } },
-                  h('div', { style: { fontWeight: 600, fontSize: 12 } }, '云同步'),
-                  h('button', { style: btnGhost, onClick: () => setShowCloudSync((v) => !v) }, showCloudSync ? '收起' : '展开'),
-                ),
-                showCloudSync &&
-                  h(React.Fragment, null,
-                    h('div', { style: { color: '#6b7280', fontSize: 11, marginBottom: 6 } },
-                      '云端只存储加密后的密文，绝不接触主密码或明文内容。云账号密码与主密码是两个独立的密钥，可用于在手机 App 上登录同一账号做多端同步。'),
-                    cloudStatus.loggedIn
-                      ? h(React.Fragment, null,
-                          h('div', { style: { fontSize: 12, color: '#111827', marginBottom: 6 } },
-                            `已登录：${cloudStatus.username || ''} @ ${cloudStatus.serverUrl || ''}`),
-                          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-                            h('button', {
-                              style: { ...btnStyle, opacity: cloudSyncing ? 0.6 : 1, cursor: cloudSyncing ? 'wait' : 'pointer' },
-                              onClick: handleCloudSync,
-                              disabled: cloudSyncing,
-                            }, cloudSyncing ? '同步中…' : '立即同步'),
-                            h('button', { style: btnGhost, onClick: handleCloudLogout }, '退出云账号'),
-                          ),
-                        )
-                      : h(React.Fragment, null,
-                          h('input', {
-                            style: inputStyle,
-                            placeholder: '同步服务器地址，例如 https://sync.example.com',
-                            value: cloudServerUrl,
-                            onChange: (ev) => setCloudServerUrl(ev.target.value),
-                          }),
-                          h('input', {
-                            style: inputStyle,
-                            placeholder: '云账号（3-64位字母/数字/._@-）',
-                            value: cloudUsername,
-                            onChange: (ev) => setCloudUsername(ev.target.value),
-                          }),
-                          h('input', {
-                            style: inputStyle,
-                            type: 'password',
-                            placeholder: '云账号密码（至少8个字符，与主密码不同）',
-                            value: cloudPassword,
-                            onChange: (ev) => setCloudPassword(ev.target.value),
-                          }),
-                          h('div', { style: { display: 'flex', gap: 6 } },
-                            h('button', { style: btnStyle, onClick: handleCloudLogin }, '登录'),
-                            h('button', { style: btnGhost, onClick: handleCloudRegister }, '注册新账号'),
-                          ),
-                        ),
-                    cloudMessage && h('div', { style: { fontSize: 11, color: '#6b7280', marginTop: 6 } }, cloudMessage),
                   ),
               ),
             ),
@@ -1576,7 +1689,20 @@ return h(
                 value: notebookSearch,
                 onChange: (ev) => setNotebookSearch(ev.target.value),
               }),
-              h('button', { style: btnGhost, onClick: closeNotebook }, '✕ 关闭'),
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
+                // 展开笔记本之前完全没有云同步入口——想同步就得先关掉这个
+                // 全屏视图、回到窄面板去点。直接在这里也放一个。
+                cloudStatus.loggedIn &&
+                  h('button', {
+                    style: { ...btnGhost, opacity: cloudSyncing ? 0.6 : 1, cursor: cloudSyncing ? 'wait' : 'pointer' },
+                    onClick: handleCloudSync,
+                    disabled: cloudSyncing,
+                    title: cloudMessage || '同步到云端',
+                  }, cloudSyncing ? '☁️ 同步中…' : '☁️ 立即同步'),
+                h('button', { style: btnGhost, onClick: closeNotebook }, '✕ 关闭'),
+              ),
             ),
             // 单条详情视图：始终只展示 viewingEntry 这一条（Markdown 只读渲染，
             // 或 isEditingViewed 时换成下面的可编辑表单）——绝不把
