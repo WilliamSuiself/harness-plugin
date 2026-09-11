@@ -8,6 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:memorypets/ai/ai_service.dart';
 import 'package:memorypets/api/cloud_sync_api.dart';
 import 'package:memorypets/main.dart';
+import 'package:memorypets/companion/embedding/embedding_service.dart';
+import 'package:memorypets/companion/embedding/embedding_store.dart';
+import 'package:memorypets/companion/embedding/note_retriever.dart';
 import 'package:memorypets/companion/memory/memory_store.dart';
 import 'package:memorypets/session/vault_session.dart';
 import 'package:memorypets/storage/app_prefs.dart';
@@ -36,6 +39,15 @@ void main() {
     final companionDbKey = await prefs.getOrCreateCompanionDbKey();
     await companionMemoryStore.open(companionDbKey);
 
+    final embeddingService = EmbeddingService();
+    final embeddingStore = EmbeddingStore();
+    await embeddingStore.open(companionDbKey);
+    final noteRetriever = NoteRetriever(
+      embedding: embeddingService,
+      store: embeddingStore,
+      session: session,
+    );
+
     // widget test 里 Image.asset 会去找 PlatformAssetBundle 里的资源，
     // 默认测试环境里没有这些图片（实际资源由 `flutter run` / 真实 device 提供）。
     // 用一个灰色方块代替，让 smoke test 不再依赖具体图片资源。
@@ -49,6 +61,9 @@ void main() {
       sync: sync,
       ai: ai,
       companionMemoryStore: companionMemoryStore,
+      embeddingService: embeddingService,
+      embeddingStore: embeddingStore,
+      noteRetriever: noteRetriever,
       petFrameBuilder: mockPetFrame,
     ));
     // 不用 pumpAndSettle —— 宠物动画是 repeating 的，永远 settle 不下来。

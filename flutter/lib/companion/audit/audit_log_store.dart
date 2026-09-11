@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../embedding/retrieved_note.dart';
 import '../memory/memory_store.dart';
 
 /// 极简审计日志：本地记录每次 LLM 调用的关键信息（PRD §5.2）。
@@ -13,6 +14,7 @@ class AuditEntry {
   final String model;
   final String userMessagePreview;
   final List<MemoryEntry> injectedMemories;
+  final List<RetrievedNote> retrievedNotes;
   final int? promptTokens;
   final int? completionTokens;
 
@@ -21,6 +23,7 @@ class AuditEntry {
     required this.model,
     required this.userMessagePreview,
     required this.injectedMemories,
+    required this.retrievedNotes,
     this.promptTokens,
     this.completionTokens,
   });
@@ -50,6 +53,7 @@ class AuditLogStore {
               'model': e.model,
               'userMessagePreview': e.userMessagePreview,
               'injectedMemoryCount': e.injectedMemories.length,
+              'retrievedNoteCount': e.retrievedNotes.length,
               'promptTokens': e.promptTokens,
               'completionTokens': e.completionTokens,
             })

@@ -97,6 +97,14 @@ dependencies:
   flutter_secure_storage: ^10.3.1
   permission_handler: ^11.4.0
 
+  # 本地 RAG：TensorFlow Lite 运行时在 arm64 上跟 sherpa_onnx 的 native
+  # 库不共享同一份 .so，名字冲突风险低。
+  tflite_flutter: ^0.12.1
+
+  # 纯 Dart 的 BERT WordPiece tokenizer，不需要额外 native 库。
+  # 配合 bge-small-zh-v1.5 的 vocab.txt 使用。
+  dart_wordpiece: ^1.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -139,6 +147,9 @@ flutter:
     - assets/checking/
     - assets/noting/
     - assets/reading/
+    # RAG spike：本地 TFLite 中文 embedding 模型（bge-small-zh-v1.5）。
+    - assets/tflite_spike/bge_small_zh.tflite
+    - assets/tflite_spike/vocab.txt
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

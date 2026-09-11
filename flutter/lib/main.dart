@@ -4,6 +4,9 @@ import 'package:provider/provider.dart';
 
 import 'ai/ai_service.dart';
 import 'api/cloud_sync_api.dart';
+import 'companion/embedding/embedding_service.dart';
+import 'companion/embedding/embedding_store.dart';
+import 'companion/embedding/note_retriever.dart';
 import 'companion/memory/memory_store.dart';
 import 'screens/root_screen.dart';
 import 'session/vault_session.dart';
@@ -50,6 +53,16 @@ Future<void> main({
   final companionDbKey = await appPrefs.getOrCreateCompanionDbKey();
   await companionMemoryStore.open(companionDbKey);
 
+  // 本地 RAG：笔记向量化与检索。
+  final embeddingService = EmbeddingService();
+  final embeddingStore = EmbeddingStore();
+  await embeddingStore.open(companionDbKey);
+  final noteRetriever = NoteRetriever(
+    embedding: embeddingService,
+    store: embeddingStore,
+    session: session,
+  );
+
   runApp(MemoryPetsApp(
     appPrefs: appPrefs,
     blobStore: blobStore,
@@ -57,6 +70,9 @@ Future<void> main({
     sync: sync,
     ai: ai,
     companionMemoryStore: companionMemoryStore,
+    embeddingService: embeddingService,
+    embeddingStore: embeddingStore,
+    noteRetriever: noteRetriever,
     petFrameBuilder: petFrameBuilder,
   ));
 }
@@ -68,6 +84,9 @@ class MemoryPetsApp extends StatelessWidget {
   final SyncOrchestrator sync;
   final AiService ai;
   final CompanionMemoryStore companionMemoryStore;
+  final EmbeddingService embeddingService;
+  final EmbeddingStore embeddingStore;
+  final NoteRetriever noteRetriever;
   final Widget Function(BuildContext, String assetPath)? petFrameBuilder;
 
   const MemoryPetsApp({
@@ -78,6 +97,9 @@ class MemoryPetsApp extends StatelessWidget {
     required this.sync,
     required this.ai,
     required this.companionMemoryStore,
+    required this.embeddingService,
+    required this.embeddingStore,
+    required this.noteRetriever,
     this.petFrameBuilder,
   });
 
@@ -91,6 +113,9 @@ class MemoryPetsApp extends StatelessWidget {
         Provider<SyncOrchestrator>.value(value: sync),
         Provider<AiService>.value(value: ai),
         Provider<CompanionMemoryStore>.value(value: companionMemoryStore),
+        Provider<EmbeddingService>.value(value: embeddingService),
+        Provider<EmbeddingStore>.value(value: embeddingStore),
+        Provider<NoteRetriever>.value(value: noteRetriever),
       ],
       child: Consumer<AppPrefs>(
         builder: (context, prefs, _) {

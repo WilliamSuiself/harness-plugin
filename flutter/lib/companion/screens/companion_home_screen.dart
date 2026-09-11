@@ -7,6 +7,8 @@ import '../../ai/ai_service.dart';
 import '../audit/audit_log_store.dart';
 import '../chat/companion_chat_service.dart';
 import '../chat/memory_intent.dart';
+import '../embedding/note_retriever.dart';
+import '../embedding/retrieved_note.dart';
 import '../memory/memory_store.dart';
 import '../skills/reminder_intent.dart';
 import '../skills/reminder_service.dart';
@@ -21,10 +23,11 @@ import '../widgets/pet_reaction.dart';
 class _ChatBubble {
   final String role; // user / assistant / system
   final String text;
-  // 只有 assistant 消息才会有这两个字段：生成它的模型名 + 这一轮注入的记忆
+  // 只有 assistant 消息才会有这些字段：生成它的模型名 + 这一轮注入的记忆/检索到的笔记
   // （PRD"模型是过客"+"这轮对话它看到了什么"的可见性要求）。
   final String? model;
   final List<MemoryEntry>? injectedMemories;
+  final List<RetrievedNote>? retrievedNotes;
   // 提醒"设置成功"这一类 system 消息才会有：在气泡里配一个小的宠物反应
   // 动图（见 pet_reaction.dart 顶部素材说明），比纯文字更有"它真的记下来
   // 了"的反馈感。
@@ -34,6 +37,7 @@ class _ChatBubble {
     this.text, {
     this.model,
     this.injectedMemories,
+    this.retrievedNotes,
     this.showReminderSetReaction = false,
   });
 }
@@ -290,9 +294,11 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     setState(() => _busy = true);
     try {
       final aiService = context.read<AiService>();
+      final noteRetriever = context.read<NoteRetriever>();
       final chatService = CompanionChatService(
         aiService: aiService,
         memoryStore: memoryStore,
+        noteRetriever: noteRetriever,
       );
       final result = await chatService.send(userMessage: text, history: history);
       final resp = result.response;
@@ -301,6 +307,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
             resp.content,
             model: resp.model,
             injectedMemories: result.injectedMemories,
+            retrievedNotes: result.retrievedNotes,
           )));
       _scrollToBottom();
       _auditLog.log(AuditEntry(
@@ -308,6 +315,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
         model: resp.model,
         userMessagePreview: text.length > 40 ? '${text.substring(0, 40)}…' : text,
         injectedMemories: result.injectedMemories,
+        retrievedNotes: result.retrievedNotes,
         promptTokens: resp.promptTokens,
         completionTokens: resp.completionTokens,
       ));
@@ -458,17 +466,20 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
           Padding(
             padding: const EdgeInsets.only(left: 4, right: 4, bottom: 8),
             child: GestureDetector(
-              onTap: (m.injectedMemories?.isNotEmpty ?? false)
-                  ? () => _showInjectedMemories(m.injectedMemories!)
+              onTap: ((m.injectedMemories?.isNotEmpty ?? false) ||
+                      (m.retrievedNotes?.isNotEmpty ?? false))
+                  ? () => _showInjectedContext(
+                        m.injectedMemories ?? const [],
+                        m.retrievedNotes ?? const [],
+                      )
                   : null,
               child: Text(
-                (m.injectedMemories?.isNotEmpty ?? false)
-                    ? '${m.model} · 本轮看到了 ${m.injectedMemories!.length} 条记忆'
-                    : m.model!,
+                _injectedContextText(m.model!, m.injectedMemories, m.retrievedNotes),
                 style: TextStyle(
                   fontSize: 11,
                   color: Colors.grey.shade600,
-                  decoration: (m.injectedMemories?.isNotEmpty ?? false)
+                  decoration: ((m.injectedMemories?.isNotEmpty ?? false) ||
+                          (m.retrievedNotes?.isNotEmpty ?? false))
                       ? TextDecoration.underline
                       : null,
                 ),
@@ -479,22 +490,62 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     );
   }
 
-  void _showInjectedMemories(List<MemoryEntry> memories) {
+  String _injectedContextText(
+    String model,
+    List<MemoryEntry>? memories,
+    List<RetrievedNote>? notes,
+  ) {
+    final mCount = memories?.length ?? 0;
+    final nCount = notes?.length ?? 0;
+    if (mCount == 0 && nCount == 0) return model;
+    final parts = <String>[model];
+    if (mCount > 0) parts.add('本轮看到了 $mCount 条记忆');
+    if (nCount > 0) parts.add('检索到 $nCount 条笔记');
+    return parts.join(' · ');
+  }
+
+  void _showInjectedContext(
+    List<MemoryEntry> memories,
+    List<RetrievedNote> notes,
+  ) {
+    final children = <Widget>[];
+    if (memories.isNotEmpty) {
+      children.add(const ListTile(
+        dense: true,
+        title: Text('记忆', style: TextStyle(fontWeight: FontWeight.bold)),
+      ));
+      for (final m in memories) {
+        children.add(ListTile(
+          dense: true,
+          leading: Text('[${m.type}]'),
+          title: Text(m.content),
+        ));
+      }
+    }
+    if (notes.isNotEmpty) {
+      if (children.isNotEmpty) children.add(const Divider());
+      children.add(const ListTile(
+        dense: true,
+        title: Text('检索到的笔记', style: TextStyle(fontWeight: FontWeight.bold)),
+      ));
+      for (final n in notes) {
+        children.add(ListTile(
+          dense: true,
+          leading: Text('${(n.score * 100).toStringAsFixed(0)}%'),
+          title: Text(n.summary),
+        ));
+      }
+    }
+
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('这一轮看到的记忆'),
+        title: const Text('这一轮参考了哪些内容'),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView(
             shrinkWrap: true,
-            children: memories
-                .map((m) => ListTile(
-                      dense: true,
-                      leading: Text('[${m.type}]'),
-                      title: Text(m.content),
-                    ))
-                .toList(),
+            children: children,
           ),
         ),
         actions: [

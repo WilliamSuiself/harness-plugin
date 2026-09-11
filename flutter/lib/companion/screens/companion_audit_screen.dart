@@ -38,22 +38,50 @@ class CompanionAuditScreen extends StatelessWidget {
                   title: Text(e.userMessagePreview),
                   subtitle: Text(
                     '${_formatTime(e.timestamp)} · ${e.model} · '
-                    '注入 ${e.injectedMemories.length} 条记忆'
+                    '注入 ${e.injectedMemories.length} 条记忆 · '
+                    '检索到 ${e.retrievedNotes.length} 条笔记'
                     '${e.promptTokens != null ? ' · ${e.promptTokens}+${e.completionTokens} tokens' : ''}',
                   ),
-                  children: e.injectedMemories.isEmpty
-                      ? [const ListTile(dense: true, title: Text('（本轮未注入任何记忆）'))]
-                      : e.injectedMemories
-                          .map((m) => ListTile(
-                                dense: true,
-                                leading: Text('[${m.type}]'),
-                                title: Text(m.content),
-                              ))
-                          .toList(),
+                  children: _buildAuditChildren(e),
                 );
               },
             ),
     );
+  }
+
+  List<Widget> _buildAuditChildren(AuditEntry e) {
+    final children = <Widget>[];
+    if (e.injectedMemories.isEmpty && e.retrievedNotes.isEmpty) {
+      return [const ListTile(dense: true, title: Text('（本轮未参考任何内容）'))];
+    }
+    if (e.injectedMemories.isNotEmpty) {
+      children.add(const ListTile(
+        dense: true,
+        title: Text('记忆', style: TextStyle(fontWeight: FontWeight.bold)),
+      ));
+      for (final m in e.injectedMemories) {
+        children.add(ListTile(
+          dense: true,
+          leading: Text('[${m.type}]'),
+          title: Text(m.content),
+        ));
+      }
+    }
+    if (e.retrievedNotes.isNotEmpty) {
+      if (e.injectedMemories.isNotEmpty) children.add(const Divider());
+      children.add(const ListTile(
+        dense: true,
+        title: Text('检索到的笔记', style: TextStyle(fontWeight: FontWeight.bold)),
+      ));
+      for (final n in e.retrievedNotes) {
+        children.add(ListTile(
+          dense: true,
+          leading: Text('${(n.score * 100).toStringAsFixed(0)}%'),
+          title: Text(n.summary),
+        ));
+      }
+    }
+    return children;
   }
 
   String _formatTime(DateTime dt) {
