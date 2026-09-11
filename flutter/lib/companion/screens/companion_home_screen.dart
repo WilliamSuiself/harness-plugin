@@ -68,6 +68,14 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
   bool _asrDownloading = false;
   double _downloadProgress = 0;
   String? _error;
+  // 语音输入/文字输入自动判断出声与否：语音说完的内容直接进这一轮回复
+  // 用 TTS 念出来；手动打字发的只回文字，不占算力也不用等它念完。
+  // ASR 写 _inputCtrl.text 是程序赋值，但 TextField.onChanged 对程序赋值
+  // 和用户敲键盘是一视同仁的（EditableText 内部就是监听 controller），
+  // 所以要用 _suppressOnChanged 包一下"是我们自己在改文本框"这段，
+  // onChanged 才能准确分辨"用户是不是又用键盘动过这段文字"。
+  bool _lastInputWasVoice = false;
+  bool _suppressOnChanged = false;
   ReminderPermissionStatus _reminderPerm = const ReminderPermissionStatus(
     notificationsGranted: true,
     exactAlarmGranted: true,
@@ -174,7 +182,12 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     }
     setState(() => _recording = true);
     await _asr.startListening(
-      onPartial: (text) => setState(() => _inputCtrl.text = text),
+      onPartial: (text) => setState(() {
+        _suppressOnChanged = true;
+        _inputCtrl.text = text;
+        _suppressOnChanged = false;
+        _lastInputWasVoice = true;
+      }),
     );
   }
 
@@ -189,7 +202,10 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     final text = await _asr.stopListening();
     setState(() {
       _recording = false;
+      _suppressOnChanged = true;
       _inputCtrl.text = text;
+      _suppressOnChanged = false;
+      _lastInputWasVoice = true;
     });
   }
 
@@ -207,6 +223,12 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
       );
       return;
     }
+    // 消费掉这一轮的"是不是语音发的"标记：语音说完就发的（没再手动改字）
+    // 才用 TTS 念回复，省算力也省用户等它念完的时间——手动打字发的只回
+    // 文字。取值放在 clear() 之前一次性 snapshot 住，避免下一轮输入还没
+    // 开始就被后面的逻辑污染。
+    final isVoiceTurn = _lastInputWasVoice;
+    _lastInputWasVoice = false;
     _inputCtrl.clear();
 
     // 历史消息要在把这条新消息 push 进 _messages 之前截取，否则下面按角色
@@ -245,7 +267,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
               _ChatBubble('system', reply, showReminderSetReaction: true),
             ));
         _scrollToBottom();
-        await _tts.speak(reply);
+        if (isVoiceTurn) await _tts.speak(reply);
       } catch (e, st) {
         // ignore: avoid_print
         print('[companion] reminder schedule failed: $e\n$st');
@@ -261,7 +283,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
       final reply = '已记住：${memoryHit.content}';
       setState(() => _messages.add(_ChatBubble('system', reply)));
       _scrollToBottom();
-      await _tts.speak(reply);
+      if (isVoiceTurn) await _tts.speak(reply);
       return;
     }
 
@@ -289,7 +311,7 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
         promptTokens: resp.promptTokens,
         completionTokens: resp.completionTokens,
       ));
-      await _tts.speak(resp.content);
+      if (isVoiceTurn) await _tts.speak(resp.content);
     } catch (e) {
       setState(() => _error = '$e');
     } finally {
@@ -496,6 +518,12 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
                   border: OutlineInputBorder(),
                   contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
+                // 语音识别结果送进框里之后，用户还用键盘手动改过字——那就
+                // 不再算"语音这一轮"了，回复也就不用再念出来。
+                onChanged: (_) {
+                  if (_suppressOnChanged) return;
+                  _lastInputWasVoice = false;
+                },
                 onSubmitted: (_) => _send(),
               ),
             ),
