@@ -1,0 +1,7 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "description": "记忆宠物鸿蒙端 — 智能笔记本",
+  "main": "Index.ets",
+  "dependencies": {}
+}

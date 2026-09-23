@@ -80,3 +80,17 @@ secrets.json
 # ── Local Android experiment leftovers (kept out of VCS) ─────────────────
 flutter/build/
 flutter/.dart_tool/
+
+# ── HarmonyOS NEXT (ArkTS) build artifacts ────────────────────────────────
+harmonyos/.hvigor/
+harmonyos/oh_modules/
+harmonyos/build/
+harmonyos/app/build/
+harmonyos/app/oh_modules/
+harmonyos/app/libs/
+harmonyos/.idea/
+harmonyos/local.properties
+harmonyos/app/src/ohosTest/.test/
+harmonyos/app/src/test/.test/
+**/*.hap
+**/*.app

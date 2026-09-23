@@ -1,0 +1,20 @@
+{
+  "app": {
+    "signingConfigs": [],
+    "buildOption": {
+      "strictMode": {
+        "caseSensitive": false,
+        "useNormalizedOHMUrl": true
+      }
+    },
+    "targets": [
+      {
+        "name": "default"
+      },
+      {
+        "name": "default",
+        "runtimeOS": "HarmonyOS"
+      }
+    ]
+  }
+}
