@@ -3,8 +3,8 @@
     "signingConfigs": [],
     "buildOption": {
       "strictMode": {
-        "caseSensitive": false,
-        "useNormalizedOHMUrl": true
+        "useNormalizedOHMUrl": true,
+        "caseSensitiveCheck": false
       }
     },
     "targets": [
