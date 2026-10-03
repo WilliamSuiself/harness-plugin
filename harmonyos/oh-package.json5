@@ -1,8 +1,0 @@
-{
-  "modelVersion": "5.0.0",
-  "description": "记忆宠物鸿蒙客户端 — 智能笔记本",
-  "dependencies": {},
-  "devDependencies": {
-    "@ohos/hypium": "1.0.21"
-  }
-}

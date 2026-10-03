@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "宠物笔记"
+    },
+    {
+      "name": "module_desc",
+      "value": "宠物笔记鸿蒙原生模块"
+    },
+    {
+      "name": "entry_desc",
+      "value": "宠物笔记入口"
+    },
+    {
+      "name": "internet_reason",
+      "value": "用于连接云端智能体进行对话"
+    }
+  ]
+}

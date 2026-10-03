@@ -92,5 +92,14 @@ harmonyos/.idea/
 harmonyos/local.properties
 harmonyos/app/src/ohosTest/.test/
 harmonyos/app/src/test/.test/
+harmony/.hvigor/
+harmony/oh_modules/
+harmony/build/
+harmony/entry/build/
+harmony/entry/oh_modules/
+harmony/.idea/
+harmony/local.properties
+harmony/entry/src/ohosTest/.test/
+harmony/entry/src/test/.test/
 **/*.hap
 **/*.app

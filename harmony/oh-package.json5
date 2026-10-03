@@ -1,0 +1,11 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "memorypets-harmony",
+  "version": "1.0.0",
+  "description": "宠物笔记鸿蒙原生版",
+  "main": "",
+  "author": "MemoryPets",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {}
+}
