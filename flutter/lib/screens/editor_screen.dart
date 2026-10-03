@@ -189,12 +189,21 @@ class _EditorScreenState extends State<EditorScreen> {
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 12),
+            // 正文输入框：除凭证（obscureText 必须配合单行）外，一律支持多行自由
+            // 换行（Enter 直接插入换行，不会被当成"提交"），并给出较大的默认可视
+            // 行数，避免"看起来只有一行"的错觉。
             TextField(
               controller: _valueCtrl,
               obscureText: _kind == EntryKind.credential && !_revealValue,
-              maxLines: _kind == EntryKind.note ? 8 : 1,
+              maxLines: _kind == EntryKind.credential ? 1 : null,
+              minLines: _kind == EntryKind.credential ? 1 : 12,
+              keyboardType: _kind == EntryKind.credential
+                  ? TextInputType.text
+                  : TextInputType.multiline,
+              textAlignVertical: TextAlignVertical.top,
               decoration: InputDecoration(
                 labelText: _kind == EntryKind.credential ? '值（真实内容，默认隐藏）' : '正文 / Value',
+                alignLabelWithHint: true,
                 suffixIcon: _kind == EntryKind.credential
                     ? IconButton(
                         icon: Icon(_revealValue ? Icons.visibility : Icons.visibility_off),
@@ -203,50 +212,64 @@ class _EditorScreenState extends State<EditorScreen> {
                     : null,
               ),
             ),
-            if (_kind == EntryKind.credential) ...[
-              const SizedBox(height: 12),
-              TextField(
-                controller: _hintCtrl,
-                decoration: const InputDecoration(labelText: '非秘密提示 hint（例：ends 8a1f）'),
-              ),
-            ],
             const SizedBox(height: 12),
-            // 快速选类目：点一下就追加到标签输入框，和 DSH Web 面板的行为一致——
-            // 标签本身就是分类，选完了还能继续手打新标签。
-            Builder(builder: (context) {
-              final categories = context.watch<VaultSession>().categories;
-              if (categories.isEmpty) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Wrap(
-                  spacing: 6,
-                  children: categories.map((c) {
-                    return ActionChip(
-                      label: Text(c),
-                      onPressed: () {
-                        final current = _tagsCtrl.text
-                            .split(RegExp('[,，]'))
-                            .map((e) => e.trim())
-                            .where((e) => e.isNotEmpty)
-                            .toList();
-                        if (!current.any((t) => t.toLowerCase() == c.toLowerCase())) {
-                          current.add(c);
-                          setState(() => _tagsCtrl.text = current.join(', '));
-                        }
-                      },
-                    );
-                  }).toList(),
+            // 次要字段（标签/到期日/凭证提示）默认折叠，避免挤占正文的可视空间。
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: Text(
+                  '更多信息（标签 / 到期日${_kind == EntryKind.credential ? ' / 提示' : ''}）',
+                  style: Theme.of(context).textTheme.labelLarge,
                 ),
-              );
-            }),
-            TextField(
-              controller: _tagsCtrl,
-              decoration: const InputDecoration(labelText: '类目/标签（逗号分隔，如：工作, 家庭）'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _dueCtrl,
-              decoration: const InputDecoration(labelText: '到期日 YYYY-MM-DD（可选，仅笔记）'),
+                children: [
+                  if (_kind == EntryKind.credential) ...[
+                    TextField(
+                      controller: _hintCtrl,
+                      decoration: const InputDecoration(labelText: '非秘密提示 hint（例：ends 8a1f）'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  // 快速选类目：点一下就追加到标签输入框，和 DSH Web 面板的行为一致——
+                  // 标签本身就是分类，选完了还能继续手打新标签。
+                  Builder(builder: (context) {
+                    final categories = context.watch<VaultSession>().categories;
+                    if (categories.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 6,
+                        children: categories.map((c) {
+                          return ActionChip(
+                            label: Text(c),
+                            onPressed: () {
+                              final current = _tagsCtrl.text
+                                  .split(RegExp('[,，]'))
+                                  .map((e) => e.trim())
+                                  .where((e) => e.isNotEmpty)
+                                  .toList();
+                              if (!current.any((t) => t.toLowerCase() == c.toLowerCase())) {
+                                current.add(c);
+                                setState(() => _tagsCtrl.text = current.join(', '));
+                              }
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    );
+                  }),
+                  TextField(
+                    controller: _tagsCtrl,
+                    decoration: const InputDecoration(labelText: '类目/标签（逗号分隔，如：工作, 家庭）'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _dueCtrl,
+                    decoration: const InputDecoration(labelText: '到期日 YYYY-MM-DD（可选，仅笔记）'),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 20),
             Row(
