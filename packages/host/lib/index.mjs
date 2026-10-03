@@ -5,10 +5,12 @@
 // either the default export or named exports matching a plugin shape.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { env } from 'node:process';
 import { Vault } from './vault.mjs';
 import { PlainStore } from './plain-store.mjs';
 import { opStatus, opList, opUpsert, opRemove, opReveal, opExportMarkdown, safeList } from './operations.mjs';
-import { makeCodeWordDetector, parseIntent } from './intent.mjs';
+import { makeCodeWordDetector, parseIntent, parseIntentHybrid, configureJev } from './intent.mjs';
+import { createJevClient } from './jev-client.mjs';
 import { buildOverridePrompt } from './override-prompt.mjs';
 import { installCodeWordGate } from './codeword-gate.mjs';
 import { createCloudSyncClient } from './cloud-sync.mjs';
@@ -268,6 +270,18 @@ export async function apply(ctx, config = {}) {
   // sees the new list on its very next detect call.
   await loadSettings().catch(() => {});
   const gate = installCodeWordGate(ctx, () => codeWordDetector, settings.codewordGateEnabled);
+
+  // Optional Jev ("System One") hybrid intent parsing — see
+  // JEV_INTEGRATION_DESIGN.md §3.1. Disabled by default (gradual rollout):
+  // set JEV_ENABLED=true and JEV_API_KEY=... to turn it on. When disabled
+  // or misconfigured, `createJevClient()` returns null and
+  // `parseIntentHybrid()` transparently degrades to the plain `parseIntent`
+  // behavior (source: 'fallback-no-jev') — zero behavior change.
+  if (env.JEV_ENABLED === 'true') {
+    try {
+      configureJev(createJevClient());
+    } catch { /* defensive: never let Jev wiring break plugin startup */ }
+  }
 
   // Plaintext mode (encryption disabled): swap in a PlainStore and
   // auto-unlock it immediately from notesPath() — there is no password
@@ -814,7 +828,11 @@ export async function apply(ctx, config = {}) {
                   '这条消息里没有检测到 MemoryPets 暗语。直连模式必须带上暗语（' + codeWordDetector.words.join(' / ') + '），或者将 requireCodeWord 设置为 false。',
               });
             }
-            const intent = parseIntent(clean);
+            // Hybrid: regex fast-path first; Jev only kicks in when regex
+            // couldn't resolve an intent at all (falls through to 'help').
+            // See JEV_INTEGRATION_DESIGN.md §3.1 / intent.mjs's
+            // parseIntentHybrid() for the fail-soft fallback chain.
+            const intent = await parseIntentHybrid(clean);
             const ctxOut = {
               codeWord: cw,
               clean,

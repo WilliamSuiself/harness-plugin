@@ -11,7 +11,9 @@
 // detector MUST return null for any input — i.e. no substring in the user
 // message qualifies as a code-word. The host then refuses every
 // memorypets_* tool call. This is the safest possible default.
-//
+
+import { env } from 'node:process';
+
 // Intent verbs (Chinese + English synonyms). Order does not matter; the regex
 // joins them with `|`.
 const KW = {
@@ -361,3 +363,176 @@ export function parseIntent(cleanMessage) {
 
   return { intent: 'help' };
 }
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 4. Hybrid parser: regex fast-path → Jev fallback → LLM fallback
+// ──────────────────────────────────────────────────────────────────────────────
+//
+// `parseIntent` above is intentionally left untouched: it is the fail-safe
+// fast path (microseconds, zero cost, zero network dependency). This layer
+// only runs Jev when the regex parser fell through to the catch-all "help"
+// bucket — i.e. when the message's intent genuinely could not be determined
+// by pattern matching (ambiguous natural language, e.g. "把我昨天那个 API
+// key 存一下"). If Jev is not configured (no API key) or the call fails for
+// any reason, this degrades to exactly what callers got before: the plain
+// regex result with `needsLLM: true`, so the caller's existing System-2 (LLM)
+// path is unaffected.
+//
+// SECURITY: `state.user_message` is the ALREADY CODE-WORD-STRIPPED message
+// text (the caller passes `cleanMessage`, same value passed to `parseIntent`
+// today). It never contains vault plaintext, credential values, or the
+// code-word list — only what the user typed, exactly as far as parseIntent's
+// blast radius already extends today.
+
+let jevClient = null;
+
+/**
+ * Register (or clear, by passing null/undefined) the process-wide Jev
+ * client used by `parseIntentHybrid` when no explicit `options.jevClient`
+ * is passed. Call this once at plugin startup (see index.mjs).
+ */
+export function configureJev(client) {
+  jevClient = client || null;
+}
+
+// `noul` questions such as `needs_llm` return a CALIBRATED PROBABILITY in
+// [0, 1] (e.g. `{ "noul": 0.98 }`), NOT a boolean. Treating it as a JS
+// truthy value (`!!a.needs_llm?.noul`) would be wrong: any non-zero
+// probability — including a confident "no", e.g. 0.02 — is truthy in JS.
+// Always compare against an explicit threshold.
+const NOUL_TRUE_THRESHOLD = 0.5;
+
+const JEV_INTENT_QUESTIONS = {
+  intent: {
+    type: 'choice',
+    instructions: 'What is the user trying to do with MemoryPets?',
+    criteria: {
+      upsert: 'Save or update an entry (note / profile / work / credential)',
+      list: 'List or search existing entries',
+      remove: 'Delete an entry by label',
+      reveal: 'Show the value of a credential',
+      status: 'Check vault lock / unlock state',
+      help: 'Ask about MemoryPets itself or something else',
+    },
+  },
+  kind: {
+    type: 'choice',
+    instructions: 'If intent is upsert, what kind of entry?',
+    criteria: {
+      profile: 'Personal info (name / phone / email / address / birthday)',
+      work: 'Work info (company / team / project / manager)',
+      credential: 'API key / token / password / secret',
+      note: 'Generic note / memo / idea / todo',
+      none: 'No specific kind, or not an upsert',
+    },
+  },
+  label: {
+    type: 'score',
+    instructions: 'How clearly is the entry LABEL expressed in the message?',
+    criteria: [
+      'No label mentioned at all',
+      'Label is ambiguous or implicit',
+      'Label is hinted but needs inference',
+      'Label is clear but with surrounding noise',
+      'Label is explicit (quoted or marked with "标签 X")',
+    ],
+  },
+  value: {
+    type: 'score',
+    instructions: 'How clearly is the entry VALUE expressed?',
+    criteria: [
+      'No value at all',
+      'Value is ambiguous',
+      'Value is in the message but mixed with text',
+      'Value is clear (number / token / structured)',
+      'Value is explicit (quoted or marked)',
+    ],
+  },
+  needs_llm: {
+    type: 'noul',
+    instructions:
+      'Would full LLM understanding add value beyond what we can extract? ' +
+      'Set true only if the message requires complex reasoning, ' +
+      'cross-entry inference, or free-form generation.',
+  },
+};
+
+/**
+ * Hybrid version of `parseIntent`: tries the plain regex parser first; only
+ * calls Jev when the regex parser could not determine an intent at all.
+ *
+ * @param {string} cleanMessage - code-word-stripped user message text.
+ * @param {{ jevClient?: object|null, minConfidence?: number }} [options]
+ *   - jevClient: override the process-wide client (mainly for tests). Pass
+ *     an explicit `null` to force the "no Jev configured" fallback path.
+ *   - minConfidence: below this Jev `intent.confidence`, treat the result
+ *     as unreliable and fall back to `needsLLM: true` (default: env
+ *     JEV_MIN_CONFIDENCE or 0.5).
+ * @returns {Promise<object>} same shape as `parseIntent`, plus `source`
+ *   ('regex' | 'jev' | 'jev-lowconf' | 'fallback-no-jev' | 'fallback-jev-error'),
+ *   and (when Jev ran) `latencyMs` / `jevConfidence`.
+ */
+export async function parseIntentHybrid(cleanMessage, options = {}) {
+  // Fast path: the existing regex parser already resolved a concrete
+  // intent (upsert/list/remove/reveal/status). Trust it — it's free and
+  // instantaneous, and this covers the vast majority of real traffic.
+  const regex = parseIntent(cleanMessage);
+  if (regex.intent !== 'help') {
+    return { ...regex, source: 'regex' };
+  }
+
+  const jev = options.jevClient !== undefined ? options.jevClient : jevClient;
+  if (!jev) return { ...regex, needsLLM: true, source: 'fallback-no-jev' };
+
+  const minConfidence = Number(options.minConfidence ?? env.JEV_MIN_CONFIDENCE ?? 0.5);
+
+  try {
+    const t0 = Date.now();
+    const resp = await jev.systemOne({
+      state: { user_message: cleanMessage },
+      questions: JEV_INTENT_QUESTIONS,
+    });
+    const latencyMs = Date.now() - t0;
+    const a = (resp && resp.answers) || {};
+
+    const intentChoice = a.intent?.choice || 'help';
+    const intentConfidence = Number(a.intent?.confidence ?? 0);
+    const kindChoice = a.kind?.choice === 'none' ? null : (a.kind?.choice || null);
+    const labelScore = Number(a.label?.score ?? 0);
+    const valueScore = Number(a.value?.score ?? 0);
+    const needsLlmProb = Number(a.needs_llm?.noul ?? 0);
+    const jevWantsLLM = needsLlmProb >= NOUL_TRUE_THRESHOLD;
+
+    // Only trust Jev when the intent itself is clear (not the "help"
+    // catch-all) AND confidence clears the bar; otherwise defer to LLM.
+    if (intentChoice === 'help' || intentConfidence < minConfidence) {
+      return {
+        intent: 'help',
+        needsLLM: true,
+        source: 'jev-lowconf',
+        latencyMs,
+        jevConfidence: intentConfidence,
+      };
+    }
+
+    return {
+      intent: intentChoice,
+      kind: kindChoice,
+      // Jev classifies intent/kind but does not extract literal label/value
+      // substrings — leave those for the regex (already tried above and
+      // failed) or the LLM fallback to fill in.
+      label: null,
+      value: null,
+      needsLLM: jevWantsLLM || labelScore < 3 || valueScore < 3,
+      source: 'jev',
+      latencyMs,
+      jevConfidence: intentConfidence,
+    };
+  } catch (e) {
+    // Fail-soft: ANY Jev error (network, timeout, 4xx/5xx after retries,
+    // malformed response) degrades to the pre-Jev behavior exactly.
+    return { ...regex, needsLLM: true, source: 'fallback-jev-error', error: String(e) };
+  }
+}
+
+export { JEV_INTENT_QUESTIONS };
