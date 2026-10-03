@@ -282,6 +282,10 @@ function ShellOverlayComponent() {
   // consistent with the Flutter client and the cloud relay.
   const [categories, setCategories] = React.useState([]);
   const [expanded, setExpanded] = React.useState(false); // 全屏笔记本视图
+  // 笔记本弹窗默认只占屏幕中间一块（min(1000px, 92vw) x 86vh），不会跟着浏览器
+  // 窗口变大——之前没有真正的"最大化"入口。这里加一个显式开关：关闭时保持原
+  // 尺寸（兼容小窗口 / 多面板并排的场景），打开时占满几乎整个视口。
+  const [isMaximized, setIsMaximized] = React.useState(false);
   const [selectedCategory, setSelectedCategory] = React.useState(null); // null = 全部
   // 全屏笔记本右侧详情区当前展示的"单个条目" id（不是全部条目的汇总列表）。
   const [viewingId, setViewingId] = React.useState(null);
@@ -1540,17 +1544,29 @@ return h(
         h(
           'div',
           {
-            style: {
-              width: 'min(1000px, 92vw)',
-              height: '86vh',
-              background: '#fff',
-              borderRadius: 16,
-              boxShadow: '0 24px 64px rgba(0,0,0,0.35)',
-              display: 'flex',
-              overflow: 'hidden',
-              color: '#1f2937',
-              fontSize: 13,
-            },
+            style: isMaximized
+              ? {
+                  width: '98vw',
+                  height: '96vh',
+                  background: '#fff',
+                  borderRadius: 16,
+                  boxShadow: '0 24px 64px rgba(0,0,0,0.35)',
+                  display: 'flex',
+                  overflow: 'hidden',
+                  color: '#1f2937',
+                  fontSize: 13,
+                }
+              : {
+                  width: 'min(1000px, 92vw)',
+                  height: '86vh',
+                  background: '#fff',
+                  borderRadius: 16,
+                  boxShadow: '0 24px 64px rgba(0,0,0,0.35)',
+                  display: 'flex',
+                  overflow: 'hidden',
+                  color: '#1f2937',
+                  fontSize: 13,
+                },
             onClick: (ev) => ev.stopPropagation(),
           },
           // ── 左侧类目栏 ──────────────────────────────────────────
@@ -1736,6 +1752,11 @@ return h(
                   style: btnGhost,
                   onClick: () => setShowCloudSync((v) => !v),
                 }, showCloudSync ? '收起云同步设置' : (cloudStatus.loggedIn ? '⚙️ 账号设置' : '☁️ 登录/注册')),
+                h('button', {
+                  style: btnGhost,
+                  title: isMaximized ? '还原窗口大小' : '最大化窗口',
+                  onClick: () => setIsMaximized((v) => !v),
+                }, isMaximized ? '⤡ 还原' : '⤢ 最大化'),
                 h('button', { style: btnGhost, onClick: closeNotebook }, '✕ 关闭'),
               ),
             ),
