@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../ai/ai_service.dart';
+import '../../ai/jev_client.dart';
+import '../../storage/app_prefs.dart';
 import '../audit/audit_log_store.dart';
 import '../chat/companion_chat_service.dart';
 import '../chat/memory_intent.dart';
 import '../embedding/note_retriever.dart';
 import '../embedding/retrieved_note.dart';
 import '../memory/memory_store.dart';
+import '../skills/jev_fallback_detector.dart';
 import '../skills/reminder_intent.dart';
 import '../skills/reminder_service.dart';
 import '../speech/asr_service.dart';
@@ -202,6 +205,22 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     return isToday ? '今天 $hm' : '${dt.month}月${dt.day}日 $hm';
   }
 
+  /// 按 Settings 里的 Jev 配置构造一个客户端；没开启 / 没填 key 时返回
+  /// null，调用方（[JevFallbackDetector.detect]）据此直接跳过 Jev 兜底，
+  /// 行为等同于这个功能不存在。每次都从 prefs 现读现建，跟 [AiService]
+  /// 读 API key 的方式一致——不缓存客户端实例，用完即丢。
+  JevClient? _buildJevClient(BuildContext context) {
+    final prefs = context.read<AppPrefs>();
+    if (!prefs.jevEnabled) return null;
+    final apiKey = prefs.jevApiKey;
+    if (apiKey == null || apiKey.isEmpty) return null;
+    return JevClient(
+      baseUrl: prefs.jevBaseUrl,
+      apiKey: apiKey,
+      model: prefs.jevModel,
+    );
+  }
+
   Future<void> _stopRecording() async {
     final text = await _asr.stopListening();
     setState(() {
@@ -285,6 +304,31 @@ class _CompanionHomeScreenState extends State<CompanionHomeScreen> {
     if (memoryHit != null) {
       await memoryStore.save(type: memoryHit.memoryType, content: memoryHit.content);
       final reply = '已记住：${memoryHit.content}';
+      setState(() => _messages.add(_ChatBubble('system', reply)));
+      _scrollToBottom();
+      if (isVoiceTurn) await _tts.speak(reply);
+      return;
+    }
+
+    // Jev 兜底：本地正则两个检测器都没命中——在真的把这句话当成"普通聊天"
+    // 交给 LLM 之前，问一下 Jev 这像不像是一句被 regex 漏检的提醒/记忆请求
+    // （比如语序不寻常、ASR 转写有出入）。Jev 只做分类不做抽取，所以命中时
+    // 不会直接执行动作，只是提示用户换个说法重试——比"静默漏掉这条提醒"
+    // 更安全。默认关闭（Settings 里没开 / 没配 key 时 _buildJevClient 返回
+    // null），零行为变化。
+    if (!mounted) return;
+    final jevClient = _buildJevClient(context);
+    final jevHit = await JevFallbackDetector.detect(
+      client: jevClient,
+      text: text,
+    );
+    if (!mounted) return;
+    if (jevHit != null) {
+      final reply = jevHit.kind == 'reminder'
+          ? '这句话听起来像是想让我设置提醒，但我没听懂具体时间——'
+              '能换个说法吗？比如"提醒我10分钟后喝水"或"提醒我明天9点开会"。'
+          : '这句话听起来像是想让我记住点什么——'
+              '能换个说法吗？比如"记住 XXX"或"记一下 XXX"。';
       setState(() => _messages.add(_ChatBubble('system', reply)));
       _scrollToBottom();
       if (isVoiceTurn) await _tts.speak(reply);

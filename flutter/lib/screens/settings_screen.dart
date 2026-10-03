@@ -28,10 +28,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _aiBaseUrlCtrl;
   late TextEditingController _aiCodewordsCtrl;
 
+  // Jev 兜底分类相关 controllers
+  late TextEditingController _jevKeyCtrl;
+  late TextEditingController _jevBaseUrlCtrl;
+  late TextEditingController _jevModelCtrl;
+
   String _cloudMsg = '';
   bool _cloudBusy = false;
   String _aiMsg = '';
   bool _aiTesting = false;
+  String _jevMsg = '';
 
   @override
   void initState() {
@@ -47,6 +53,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _aiModelCtrl = TextEditingController(text: prefs.aiModel ?? '');
     _aiBaseUrlCtrl = TextEditingController(text: prefs.aiBaseUrl ?? '');
     _aiCodewordsCtrl = TextEditingController(text: prefs.aiCodewords.join(', '));
+
+    _jevKeyCtrl = TextEditingController(); // 同样不回显
+    _jevBaseUrlCtrl = TextEditingController(text: prefs.jevBaseUrl);
+    _jevModelCtrl = TextEditingController(text: prefs.jevModel);
   }
 
   @override
@@ -59,6 +69,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _aiModelCtrl.dispose();
     _aiBaseUrlCtrl.dispose();
     _aiCodewordsCtrl.dispose();
+    _jevKeyCtrl.dispose();
+    _jevBaseUrlCtrl.dispose();
+    _jevModelCtrl.dispose();
     super.dispose();
   }
 
@@ -392,6 +405,101 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (_aiMsg.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(_aiMsg,
+                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+              ],
+            ],
+          ),
+          _SectionCard(
+            icon: Icons.psychology_alt_outlined,
+            title: 'Jev 智能兜底（测试功能）',
+            children: [
+              const Text(
+                '记忆宠物聊天里，本地关键词识别不出"提醒/记住"类请求时，'
+                '用 Jev 再判断一次，命中会提示你换个说法重试（不会直接执行）。'
+                '默认关闭；Jev 的 API key 跟上面"AI 辅助"的 key 是两个不同的 '
+                'key，不能混用，需要单独去 knox.chat 申请。',
+                style: TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('启用 Jev 兜底'),
+                value: prefs.jevEnabled,
+                onChanged: (v) async {
+                  await prefs.setJevEnabled(v);
+                  if (mounted) setState(() {});
+                },
+              ),
+              const SizedBox(height: 4),
+              TextField(
+                controller: _jevKeyCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'Jev API key',
+                  hintText: prefs.jevApiKey == null
+                      ? '请填（不会明文回显）'
+                      : '已配置（${prefs.jevApiKey!.length} 字符），输入新值覆盖',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.save),
+                    label: const Text('保存 key'),
+                    onPressed: () async {
+                      final v = _jevKeyCtrl.text.trim();
+                      if (v.isEmpty) {
+                        setState(() => _jevMsg = '❌ key 不能为空');
+                        return;
+                      }
+                      await prefs.setJevApiKey(v);
+                      if (!mounted) return;
+                      _jevKeyCtrl.clear();
+                      setState(() => _jevMsg = '✅ Jev API key 已保存（${v.length} 字符）');
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('清空 key'),
+                    onPressed: prefs.jevApiKey == null
+                        ? null
+                        : () async {
+                            await prefs.setJevApiKey(null);
+                            if (!mounted) return;
+                            setState(() => _jevMsg = '✅ Jev API key 已清空');
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _jevModelCtrl,
+                decoration: const InputDecoration(
+                  labelText: '模型名（可选，留空用默认 jev-latest）',
+                  hintText: '例：jev-1.13.0 / jev-preview',
+                ),
+                onSubmitted: (v) async {
+                  await prefs.setJevModel(v);
+                  if (mounted) setState(() => _jevMsg = '✅ model 已保存：${v.isEmpty ? "(默认)" : v}');
+                },
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _jevBaseUrlCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'API base URL（可选，留空用默认 knox.chat）',
+                  hintText: '例：https://api.knox.chat/v1',
+                ),
+                onSubmitted: (v) async {
+                  await prefs.setJevBaseUrl(v);
+                  if (mounted) setState(() => _jevMsg = '✅ base URL 已保存：${v.isEmpty ? "(默认)" : v}');
+                },
+              ),
+              if (_jevMsg.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(_jevMsg,
                     style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ],
             ],

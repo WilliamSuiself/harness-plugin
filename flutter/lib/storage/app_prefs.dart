@@ -50,6 +50,16 @@ class AppPrefs extends ChangeNotifier {
   static const _kAiBaseUrl = 'ai_base_url';            // 可选；空 = 用 provider 默认
   static const _kAiCodewords = 'ai_codewords';         // JSON: ["狗狗", ...]
 
+  // Jev（System One）兜底分类相关 key —— 见
+  // companion/skills/jev_fallback_detector.dart。默认关闭：这是一个可选的
+  // "灰度" 功能，不配置/不开启时完全零行为变化。
+  static const _kJevEnabled = 'jev_enabled';
+  static const _kJevBaseUrl = 'jev_base_url';          // 可选；空 = 用默认 knox.chat
+  static const _kJevModel = 'jev_model';               // 可选；空 = 用默认 jev-latest
+  static const _kJevApiKeySecure = 'jev_api_key';      // flutter_secure_storage
+  static const String defaultJevBaseUrl = 'https://api.knox.chat/v1';
+  static const String defaultJevModel = 'jev-latest';
+
   // 下面两个字段之前明文存在 SharedPreferences 里，现在升级到
   // flutter_secure_storage（Android Keystore / iOS Keychain）。旧 key 名
   // 保留下来只是为了 [init] 里做一次性迁移：把老用户 SharedPreferences 里
@@ -72,6 +82,7 @@ class AppPrefs extends ChangeNotifier {
   // 把安全存储的值预读进内存缓存，getter 保持同步不变，调用方完全无感。
   String? _cachedAiApiKey;
   String? _cachedCompanionDbKey;
+  String? _cachedJevApiKey;
 
   Future<SharedPreferences> _sp() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -92,6 +103,8 @@ class AppPrefs extends ChangeNotifier {
       legacyPrefsKey: _kCompanionDbKeyLegacy,
       secureKey: _kCompanionDbKeySecure,
     );
+    // Jev key 是新字段，没有明文遗留需要迁移，直接读安全存储。
+    _cachedJevApiKey = await _secureStorage.read(key: _kJevApiKeySecure);
 
     notifyListeners();
   }
@@ -280,6 +293,67 @@ class AppPrefs extends ChangeNotifier {
         .toSet()
         .toList();
     await (await _sp()).setString(_kAiCodewords, jsonEncode(clean));
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Jev（System One）兜底分类字段（getter / setter）
+  //
+  // 用途：companion 聊天里本地正则（reminder/memory）都没命中时的兜底分类，
+  // 见 companion/skills/jev_fallback_detector.dart。默认关闭，不影响任何
+  // 既有行为；用户需要在 Settings 里显式开启并填自己的 Jev API key
+  // （knox.chat 上申请，跟 AI 辅助的 key 是不同的 key，不能混用）。
+  // ---------------------------------------------------------------------------
+
+  bool get jevEnabled => _prefs?.getBool(_kJevEnabled) ?? false;
+
+  String? get jevApiKey => _cachedJevApiKey;
+
+  String get jevBaseUrl {
+    final v = _prefs?.getString(_kJevBaseUrl);
+    if (v != null && v.trim().isNotEmpty) return v.trim();
+    return defaultJevBaseUrl;
+  }
+
+  String get jevModel {
+    final v = _prefs?.getString(_kJevModel);
+    if (v != null && v.trim().isNotEmpty) return v.trim();
+    return defaultJevModel;
+  }
+
+  Future<void> setJevEnabled(bool enabled) async {
+    await (await _sp()).setBool(_kJevEnabled, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setJevApiKey(String? key) async {
+    if (key == null || key.isEmpty) {
+      await _secureStorage.delete(key: _kJevApiKeySecure);
+      _cachedJevApiKey = null;
+    } else {
+      await _secureStorage.write(key: _kJevApiKeySecure, value: key);
+      _cachedJevApiKey = key;
+    }
+    notifyListeners();
+  }
+
+  Future<void> setJevBaseUrl(String? url) async {
+    final sp = await _sp();
+    if (url == null || url.trim().isEmpty) {
+      await sp.remove(_kJevBaseUrl);
+    } else {
+      await sp.setString(_kJevBaseUrl, url.trim());
+    }
+    notifyListeners();
+  }
+
+  Future<void> setJevModel(String? model) async {
+    final sp = await _sp();
+    if (model == null || model.trim().isEmpty) {
+      await sp.remove(_kJevModel);
+    } else {
+      await sp.setString(_kJevModel, model.trim());
+    }
     notifyListeners();
   }
 
