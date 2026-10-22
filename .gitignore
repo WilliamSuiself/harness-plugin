@@ -60,6 +60,10 @@ Thumbs.db
 # Trae IDE internal workflow state (not part of project source)
 .spec-workflow/
 
+# 调试截图与临时素材
+/memorypets_*.jpeg
+/anim/
+
 # ── Logs / temp / secrets ────────────────────────────────────────────────
 *.log
 *.tmp

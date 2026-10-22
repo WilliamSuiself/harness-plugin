@@ -9,7 +9,7 @@ export class VaultStore {
   private pref?: preferences.Preferences;
   private vault: Vault = createEmptyVault();
 
-  async init(context: common.UIAbilityContext): Promise<void> {
+  async init(context: common.Context): Promise<void> {
     try {
       this.pref = preferences.getPreferencesSync(context, { name: STORE_NAME });
     } catch (_) {

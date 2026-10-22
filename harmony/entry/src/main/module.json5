@@ -32,6 +32,21 @@
         ]
       }
     ],
+    "extensionAbilities": [
+      {
+        "name": "MemoryPetsAgentAbility",
+        "type": "agent",
+        "srcEntry": "./ets/agentextability/MemoryPetsAgentAbility.ets",
+        "exported": true,
+        "description": "宠物笔记端插件：响应小艺智能体的 save_note/set_reminder/query_notes 指令",
+        "metadata": [
+          {
+            "name": "agent_config",
+            "resource": "$profile:agent_config"
+          }
+        ]
+      }
+    ],
     "requestPermissions": [
       {
         "name": "ohos.permission.INTERNET",

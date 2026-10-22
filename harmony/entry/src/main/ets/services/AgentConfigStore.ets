@@ -2,7 +2,10 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import resourceManager from '@ohos.resourceManager';
 import util from '@ohos.util';
-import { HarmonyAgentConfig } from './HarmonyAgentService';
+import {
+  HarmonyAgentConfig,
+  DEFAULT_HARMONY_AGENT_CONFIG
+} from './HarmonyAgentService';
 
 const STORE_NAME = 'memorypets_agent_config';
 const KEY_AGENT_ID = 'agent_id';
@@ -49,24 +52,31 @@ export class AgentConfigStore {
       this.cachedAgc?.oauth_client?.client_id && this.cachedAgc?.oauth_client?.client_secret
         ? this.cachedAgc.oauth_client
         : this.cachedAgc?.client;
-    let agentId = '';
-    let endpoint = '';
+
+    let agentId = DEFAULT_HARMONY_AGENT_CONFIG.agentId;
+    let endpoint = DEFAULT_HARMONY_AGENT_CONFIG.endpoint;
+
     if (this.pref) {
       try {
         const storedAgent = await this.pref.get(KEY_AGENT_ID, '');
         const storedEndpoint = await this.pref.get(KEY_ENDPOINT, '');
-        agentId = typeof storedAgent === 'string' ? storedAgent : '';
-        endpoint = typeof storedEndpoint === 'string' ? storedEndpoint : '';
+        if (typeof storedAgent === 'string' && storedAgent.length > 0) {
+          agentId = storedAgent;
+        }
+        if (typeof storedEndpoint === 'string') {
+          endpoint = storedEndpoint;
+        }
       } catch (_) {
       }
     }
+
     return {
       endpoint,
-      token: '',
+      token: DEFAULT_HARMONY_AGENT_CONFIG.token,
       agentId,
-      oauthClientId: oauth?.client_id ?? '',
-      oauthClientSecret: oauth?.client_secret ?? '',
-      tokenEndpoint: 'https://oauth-login.cloud.huawei.com/oauth2/v3/token'
+      oauthClientId: oauth?.client_id ?? DEFAULT_HARMONY_AGENT_CONFIG.oauthClientId,
+      oauthClientSecret: oauth?.client_secret ?? DEFAULT_HARMONY_AGENT_CONFIG.oauthClientSecret,
+      tokenEndpoint: DEFAULT_HARMONY_AGENT_CONFIG.tokenEndpoint
     };
   }
 

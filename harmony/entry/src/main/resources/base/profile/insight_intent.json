@@ -1,0 +1,6 @@
+{
+  "insightIntentsSrcEntry": [
+    { "srcEntry": "./ets/insightintents/SaveNoteImpl.ets" },
+    { "srcEntry": "./ets/insightintents/SetReminderImpl.ets" }
+  ]
+}

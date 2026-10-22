@@ -1,10 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { FunctionComponent, FunctionController, ButtonType } from '@kit.AgentFrameworkKit';
 import { AppColors, Radius } from '../theme/AppTheme';
-import { ChatBubble } from '../model/ChatModel';
+import { ChatBubble, RetrievedNote } from '../model/ChatModel';
 import { createEntry, displayKind, Entry, EntryKind } from '../model/EntryModel';
 import { vaultStore } from '../services/VaultStore';
+import { appBootstrap } from '../services/AppBootstrap';
 import { agentConfigStore } from '../services/AgentConfigStore';
 import { localRagService } from '../services/LocalRagService';
 import { formatReminderTime, parseReminder, reminderService } from '../services/ReminderService';
@@ -56,6 +58,7 @@ struct MainPage {
   @State private agentConfigOpen: boolean = false;
   @State private petMood: PetMood = PetMood.IDLE;
   @State private petMoodNonce: number = 0;
+  private xiaoyiAgentController: FunctionController = new FunctionController();
 
   aboutToAppear(): void {
     this.bootstrap();
@@ -73,7 +76,7 @@ struct MainPage {
 
   private async bootstrap(): Promise<void> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    await vaultStore.init(context);
+    await appBootstrap.ensureInit(context);
     await agentConfigStore.init(context);
     const agentConfig = await agentConfigStore.load();
     harmonyAgentService.updateConfig(agentConfig);
@@ -194,7 +197,7 @@ struct MainPage {
     }
   }
 
-  private async dispatchAgentReply(rawText: string, model: string, retrievedNotes: ChatBubble extends never ? never : ReturnType<typeof localRagService.retrieve>): Promise<void> {
+  private async dispatchAgentReply(rawText: string, model: string, retrievedNotes: RetrievedNote[]): Promise<void> {
     const intent = intentDispatcher.parse(rawText);
     if (intent.kind === 'save_note') {
       const snapshot = await vaultStore.upsert(createEntry(intent.title, intent.content, EntryKind.NOTE));
@@ -230,20 +233,29 @@ struct MainPage {
         role: 'assistant',
         text: intent.reply,
         model,
-        retrievedNotes: retrievedNotes as ESObject
+        retrievedNotes: retrievedNotes
       }
     ];
     this.setMood(PetMood.IDLE);
   }
 
   private parseReminderWhen(when: string): number {
-    const match = when.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+    const match = when.match(/(?:(\d{1,2})-(\d{1,2})\s+)?([01]?\d|2[0-3])[:：]([0-5]\d)/);
     if (!match) {
       return Date.now() + 60_000;
     }
+    const monthOffset = match[1] && match[2] ? Number(match[1]) - 1 : -1;
+    const day = match[1] && match[2] ? Number(match[2]) : -1;
+    const hour = Number(match[3]);
+    const minute = Number(match[4]);
     const now = new Date();
-    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(),
-      Number(match[1]), Number(match[2]), 0, 0);
+    let year = now.getFullYear();
+    let month = now.getMonth();
+    if (monthOffset >= 0 && day > 0) {
+      month = monthOffset;
+    }
+    const target = new Date(year, month, day > 0 ? day : now.getDate(),
+      hour, minute, 0, 0);
     if (target.getTime() <= now.getTime()) {
       target.setDate(target.getDate() + 1);
     }
@@ -269,6 +281,21 @@ struct MainPage {
   private refreshReminderSummary(): void {
     const active = reminderService.all().filter((item) => !item.done);
     this.remindersText = active.length > 0 ? `${active.length} 个提醒待触发` : '暂无提醒';
+  }
+
+  private openXiaoYiGuide(): void {
+    const guide = '当前已实现端插件 AgentExtensionAbility。\n\n' +
+      '使用方式：\n' +
+      '1. 在系统小艺 App 或小艺对话框里\n' +
+      '2. 搜索"宠物笔记助手"\n' +
+      '3. 直接说"帮我记住今天小白吃饭了"\n\n' +
+      '智能体会通过 A2A 协议调用本 App 的 MemoryPetsAgentAbility，' +
+      '自动写入本地 vault。';
+    this.messages = [
+      ...this.messages,
+      { role: 'system', text: guide }
+    ];
+    this.setMood(PetMood.IDLE);
   }
 
   private setMood(mood: PetMood, holdMs: number = 0): void {
@@ -340,13 +367,36 @@ struct MainPage {
   @Builder
   private PetPage() {
     Column() {
-      this.Header('狗狗', '宠物对话、记忆、本地 RAG 和提醒')
+      Stack() {
+        this.Header('狗狗', '宠物对话、记忆、本地 RAG 和提醒')
         Row() {
-          Row() {
-            PetAnimator({ mood: this.petMood })
-          }
-          .width(86)
-          .height(86)
+          Blank()
+          FunctionComponent({
+            agentId: 'agent29a509066be34e3eaff32e19b18966b9',
+            onError: (err: BusinessError) => {
+              hilog.error(AGENT_LOG_TAG, 'AgentKit',
+                'launch agent failed: %{public}s', JSON.stringify(err));
+            },
+            options: {
+              title: '小艺',
+              buttonType: ButtonType.CAPSULE,
+              controlSize: ControlSize.SMALL
+            },
+            controller: this.xiaoyiAgentController
+          })
+            .margin({ right: 16 })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .alignContent(Alignment.Center)
+      Row() {
+        Row() {
+          PetAnimator({ mood: this.petMood })
+        }
+        .width(86)
+        .height(86)
         Column() {
           Text('今天也在帮你守着笔记')
             .fontSize(17)

@@ -13,6 +13,19 @@
           "storeFile": "/Users/suiyunhai/.ohos/config/default_harmony_rVSwYwXB_DTL7fLfxthr44FTVunO-vhgMWgh1TnZjRU=.p12",
           "storePassword": "0000001B38F5C5E2A17FCB8FBE5855B2CA004186E15E2E9F778AC1BA38BD2C1293AA19C08D3B2174C7DD24"
         }
+      },
+      {
+        "name": "release",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "signature/release.cer",
+          "keyAlias": "williamsui",
+          "keyPassword": "0000001A5C881DAC23C5F5BAA326FE0F99FBCB03B19EF7E22EA89C6A93DC5CBE4241A447D047EF60F7F7",
+          "profile": "signature/memorypetRelease.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/suiyunhai/coding/signature/鸿蒙/weightmanager_release.p12",
+          "storePassword": "0000001A51787BBEBC0B4AA575F2357DD91913C01AE0C945C6DE529E588850E4CF659C25A73E68D1BCF3"
+        }
       }
     ],
     "products": [
@@ -21,7 +34,24 @@
         "signingConfig": "default",
         "compatibleSdkVersion": "6.1.1(24)",
         "targetSdkVersion": "6.1.1(24)",
-        "runtimeOS": "HarmonyOS"
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "useNormalizedOHMUrl": true
+          }
+        }
+      },
+      {
+        "name": "release",
+        "signingConfig": "release",
+        "compatibleSdkVersion": "6.1.1(24)",
+        "targetSdkVersion": "6.1.1(24)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [
@@ -41,7 +71,8 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "release"
           ]
         }
       ]

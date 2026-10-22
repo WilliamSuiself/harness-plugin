@@ -1,0 +1,47 @@
+{
+  "agentCards": [
+    {
+      "agentId": "com.memorypets.suiyunhai.agent",
+      "name": "宠物笔记助手",
+      "description": "帮你记录日常、保存笔记、设置提醒的智能助手。所有数据保存在本地 vault 中，隐私安全。",
+      "version": "1.0.0",
+      "defaultInputModes": ["text/plain"],
+      "defaultOutputModes": ["text/plain"],
+      "skills": [
+        {
+          "id": "save_note",
+          "name": "保存笔记",
+          "description": "把用户的话保存为本地笔记条目",
+          "tags": ["note", "memory", "save"],
+          "examples": [
+            "帮我记住明天去拿快递",
+            "今天小白吃了50g鸡胸肉",
+            "记一笔：明天下午3点和张总开会"
+          ]
+        },
+        {
+          "id": "set_reminder",
+          "name": "设置提醒",
+          "description": "设置一个到点的本地提醒",
+          "tags": ["reminder", "alarm", "schedule"],
+          "examples": [
+            "明早8点提醒我喂药",
+            "5分钟后提醒我休息一下",
+            "今天下午3点提醒我开会"
+          ]
+        },
+        {
+          "id": "query_notes",
+          "name": "查询笔记",
+          "description": "在用户本地笔记里检索历史",
+          "tags": ["search", "query", "history"],
+          "examples": [
+            "我上周做了什么",
+            "上次喂药是什么时候",
+            "帮我找下关于快递的笔记"
+          ]
+        }
+      ]
+    }
+  ]
+}
