@@ -96,7 +96,10 @@ export class AgentConfigStore {
     if (!this.cachedAgc) {
       return false;
     }
-    const oauth: AgcOauth | undefined = this.cachedAgc.oauth_client ?? this.cachedAgc.client;
+    const oauth: AgcOauth | undefined =
+      this.cachedAgc.oauth_client?.client_id && this.cachedAgc.oauth_client?.client_secret
+        ? this.cachedAgc.oauth_client
+        : this.cachedAgc.client;
     return !!(oauth?.client_id && oauth?.client_secret);
   }
 }

@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "宠物笔记"
+    },
+    {
+      "name": "module_desc",
+      "value": "宠物笔记鸿蒙手表模块"
+    },
+    {
+      "name": "entry_desc",
+      "value": "宠物笔记手表入口"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "用于按键录音并转成笔记内容"
+    }
+  ]
+}

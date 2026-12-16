@@ -107,3 +107,6 @@ harmony/entry/src/ohosTest/.test/
 harmony/entry/src/test/.test/
 **/*.hap
 **/*.app
+
+harmony/wearable/build/
+harmony/wearable/oh_modules/

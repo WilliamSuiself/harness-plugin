@@ -1,0 +1,9 @@
+{
+  "name": "wearable",
+  "version": "1.0.0",
+  "description": "宠物笔记鸿蒙手表模块",
+  "main": "",
+  "author": "MemoryPets",
+  "license": "MIT",
+  "dependencies": {}
+}
