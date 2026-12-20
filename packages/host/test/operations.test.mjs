@@ -10,6 +10,7 @@ import {
   opUpsert,
   opRemove,
   opReveal,
+  opSearchNotesSemantic,
 } from '../lib/operations.mjs';
 
 // ---- Mock service that mirrors the Host service contract ----
@@ -30,11 +31,14 @@ function createMockService() {
       const idx = entries.findIndex((e) => e.id === entry.id || (e.kind === entry.kind && e.label === entry.label));
       if (idx >= 0) {
         entries[idx] = { ...entries[idx], ...entry };
-      } else {
-        if (!entry.id) entry.id = 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-        entries.push(entry);
+        return entries[idx].id;
       }
-      return { ok: true };
+      const id = entry.id || 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      entries.push({ ...entry, id });
+      // Matches the real service.upsert(entry) contract (packages/host/lib/index.mjs),
+      // which returns the generated/kept id as a plain string — NOT the entry object
+      // itself NEVER mutated in place.
+      return id;
     },
     remove: async (id) => {
       const idx = entries.findIndex((e) => e.id === id);
@@ -293,6 +297,106 @@ test('opReveal: surfaces ambiguous result', async () => {
   assert.equal(r.ok, false);
   assert.equal(r.ambiguous, true);
   assert.deepEqual(r.candidates, ['GitHub Token', 'GitLab Token']);
+});
+
+// ---- Knox-MS cloudSearch opt-in (opUpsert/opRemove/opSearchNotesSemantic) ----
+
+function makeMockKnox() {
+  const remembered = new Map(); // entryId -> memoryId
+  let nextId = 1;
+  return {
+    calls: { remember: [], forget: [], search: [] },
+    async remember({ entryId, label, value, tags }) {
+      this.calls.remember.push({ entryId, label, value, tags });
+      const memoryId = 'mem_' + (nextId++);
+      remembered.set(entryId, memoryId);
+      return { ok: true, memoryId };
+    },
+    async forget(memoryId) {
+      this.calls.forget.push(memoryId);
+      return { ok: true };
+    },
+    async isReady() { return true; },
+    async search(query, opts) {
+      this.calls.search.push({ query, opts });
+      return { ok: true, results: [{ id: 'mem_1', content: 'hit', score: 0.9 }] };
+    },
+  };
+}
+
+test('opUpsert: cloudSearch=true on kind=note calls knox.remember and stores knoxMemoryId', async () => {
+  const svc = createMockService();
+  svc.knox = makeMockKnox();
+  const r = await opUpsert(svc, { kind: 'note', label: 'Trip', value: 'Reimbursement due Friday', cloudSearch: true });
+  assert.equal(r.ok, true);
+  assert.equal(svc.knox.calls.remember.length, 1);
+  const saved = svc.__entries.find((e) => e.label === 'Trip');
+  assert.equal(saved.cloudSearch, true);
+  assert.equal(saved.knoxMemoryId, 'mem_1');
+});
+
+test('opUpsert: cloudSearch=true is rejected for kind=credential', async () => {
+  const svc = createMockService();
+  svc.knox = makeMockKnox();
+  const r = await opUpsert(svc, { kind: 'credential', label: 'Key', value: 'secret', cloudSearch: true });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /cloudSearch/);
+  assert.equal(svc.knox.calls.remember.length, 0, 'must never call Knox-MS for a credential');
+});
+
+test('opUpsert: a knox failure never blocks or rolls back the local save', async () => {
+  const svc = createMockService();
+  svc.knox = {
+    async remember() { throw new Error('network down'); },
+    async forget() { return { ok: true }; },
+    async isReady() { return true; },
+  };
+  const r = await opUpsert(svc, { kind: 'note', label: 'Trip', value: 'Reimbursement due Friday', cloudSearch: true });
+  assert.equal(r.ok, true);
+  const saved = svc.__entries.find((e) => e.label === 'Trip');
+  assert.equal(saved.value, 'Reimbursement due Friday');
+});
+
+test('opUpsert: cloudSearch=false forgets a previously-remembered note', async () => {
+  const svc = createMockService();
+  svc.knox = makeMockKnox();
+  await opUpsert(svc, { kind: 'note', label: 'Trip', value: 'V1', cloudSearch: true });
+  const r = await opUpsert(svc, { kind: 'note', label: 'Trip', value: 'V2', cloudSearch: false });
+  assert.equal(r.ok, true);
+  assert.deepEqual(svc.knox.calls.forget, ['mem_1']);
+});
+
+test('opRemove: forgets the Knox-MS copy of a deleted note', async () => {
+  const svc = createMockService();
+  svc.knox = makeMockKnox();
+  await opUpsert(svc, { kind: 'note', label: 'Trip', value: 'V1', cloudSearch: true });
+  const entry = svc.__entries.find((e) => e.label === 'Trip');
+  const r = await opRemove(svc, { id: entry.id });
+  assert.equal(r.ok, true);
+  assert.deepEqual(svc.knox.calls.forget, ['mem_1']);
+});
+
+test('opSearchNotesSemantic: returns a clear error when Knox-MS is not configured', async () => {
+  const svc = createMockService();
+  const r = await opSearchNotesSemantic(svc, { query: 'reimbursement' });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /not configured/i);
+});
+
+test('opSearchNotesSemantic: delegates to knox.search when ready', async () => {
+  const svc = createMockService();
+  svc.knox = makeMockKnox();
+  const r = await opSearchNotesSemantic(svc, { query: 'reimbursement', limit: 5 });
+  assert.equal(r.ok, true);
+  assert.equal(r.count, 1);
+  assert.equal(svc.knox.calls.search[0].query, 'reimbursement');
+});
+
+test('opSearchNotesSemantic: returns locked when vault is locked', async () => {
+  const svc = { isUnlocked: () => false, knox: makeMockKnox() };
+  const r = await opSearchNotesSemantic(svc, { query: 'x' });
+  assert.equal(r.ok, false);
+  assert.equal(r.locked, true);
 });
 
 test('opReveal: deformats fuzzy match metadata', async () => {

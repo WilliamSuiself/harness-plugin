@@ -1,10 +1,13 @@
-// MemoryPets LLM-facing tools — 6 tools:
-//   memorypets_codeword          — handshake / idle when user says only the configured code-word
-//   memorypets_status            — check vault lock/envelope state
-//   memorypets_list_entries      — list all entries (credential values ALWAYS HIDDEN)
-//   memorypets_upsert            — create or update entry by (kind, label)
-//   memorypets_remove_entry      — delete an entry by id
-//   memorypets_reveal_credential — decrypt and return a credential VALUE by label
+// MemoryPets LLM-facing tools — 7 tools:
+//   memorypets_codeword             — handshake / idle when user says only the configured code-word
+//   memorypets_status               — check vault lock/envelope state
+//   memorypets_list_entries         — list all entries (credential values ALWAYS HIDDEN)
+//   memorypets_upsert               — create or update entry by (kind, label)
+//   memorypets_remove_entry         — delete an entry by id
+//   memorypets_reveal_credential    — decrypt and return a credential VALUE by label
+//   memorypets_search_notes_semantic — OPT-IN Knox-MS cloud semantic search over
+//                                      notes the user flagged with cloudSearch=true
+//                                      (never credentials; see knox-ms.mjs header)
 //
 // ==== SANDBOX COMPATIBILITY (MUST READ) ====
 // The Cordis sandbox runs memorypets-tools inside a vm2 context. Two rules:
@@ -17,7 +20,7 @@
 // We therefore auto-detect the sandbox: if globalThis.harness?.defineTool
 // exists we use it; otherwise (tests / direct import) we build an equivalent
 // plain shape via a tiny local defineTool shim.
-import { opStatus, opList, opUpsert, opRemove, opReveal } from './operations.mjs';
+import { opStatus, opList, opUpsert, opRemove, opReveal, opSearchNotesSemantic } from './operations.mjs';
 import { installCodeWordGate } from './codeword-gate.mjs';
 
 export const name = 'memorypets-tools';
@@ -377,11 +380,20 @@ export function apply(ctx) {
               'Optional. Only used for kind=note. An ISO date (YYYY-MM-DD) for notes that represent a plan / ' +
               'to-do with a deadline.',
           },
+          cloudSearch: {
+            type: 'boolean',
+            description:
+              'Optional. Only used for kind=note, and ONLY set this to true if the user EXPLICITLY asks to ' +
+              'enable cloud / semantic search for this note (e.g. "也同步到云端语义检索"). When true, this ' +
+              'note\'s plaintext is sent to the third-party Knox-MS service for indexing — NEVER set this ' +
+              'for anything sensitive, and NEVER set it without an explicit user request. Omit entirely for ' +
+              'normal notes. Set to false to opt a previously-enabled note back out (erases the cloud copy).',
+          },
         },
         required: ['kind', 'label', 'value'],
       },
-      async execute({ id, kind, label, value, hint, tags, dueDate }) {
-        const result = await opUpsert(service, { id, kind, label, value, hint, tags, dueDate });
+      async execute({ id, kind, label, value, hint, tags, dueDate, cloudSearch }) {
+        const result = await opUpsert(service, { id, kind, label, value, hint, tags, dueDate, cloudSearch });
         if (result.locked) {
           return needUnlockReply(
             'Tip: unlock from the MemoryPets floating panel first, then I can save ' + label + '.',
@@ -493,6 +505,41 @@ export function apply(ctx) {
               label +
               '". Call memorypets_list_entries with kind=credential to see available entries.',
           };
+        }
+        return result;
+      },
+    }),
+  );
+
+  tools.push(
+    gatedSimpleTool({
+      name: 'memorypets_search_notes_semantic',
+      description:
+        'OPT-IN cloud semantic search over notes (kind=note ONLY) that the user has explicitly enabled ' +
+        'with cloudSearch=true via memorypets_upsert. Backed by the third-party Knox-MS service — this is ' +
+        'NOT the local vault; it only knows about the subset of notes the user opted in to cloud indexing. ' +
+        'Use this when memorypets_list_entries\'s exact/substring matching is not enough to find a note the ' +
+        'user is vaguely describing (e.g. "那条关于上次出差报销的笔记"). If this returns "not configured", ' +
+        'tell the user Knox-MS semantic search has not been set up yet (requires an API key from knox.chat) ' +
+        'and fall back to memorypets_list_entries. NEVER use this tool for credential-related queries.',
+      readOnly: true,
+      parameters: {
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Natural-language search query describing what the user is looking for.',
+          },
+          limit: {
+            type: 'number',
+            description: 'Optional. Max number of results (default 10).',
+          },
+        },
+        required: ['query'],
+      },
+      async execute({ query, limit }) {
+        const result = await opSearchNotesSemantic(service, { query, limit });
+        if (result.locked) {
+          return needUnlockReply('Semantic search requires an unlocked vault.');
         }
         return result;
       },

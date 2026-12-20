@@ -51,7 +51,7 @@ export async function opList(service, { kind } = {}) {
 // should use 'note' or 'credential'.
 const VALID_KINDS = ['note', 'profile', 'work', 'credential'];
 
-export async function opUpsert(service, { id, kind, label, value, hint, tags, dueDate } = {}) {
+export async function opUpsert(service, { id, kind, label, value, hint, tags, dueDate, cloudSearch } = {}) {
   if (!VALID_KINDS.includes(kind)) {
     return { ok: false, error: 'kind must be note | credential (profile | work accepted for legacy entries)' };
   }
@@ -67,6 +67,15 @@ export async function opUpsert(service, { id, kind, label, value, hint, tags, du
   if (dueDate !== undefined && dueDate !== null && typeof dueDate !== 'string') {
     return { ok: false, error: 'dueDate must be a string (ISO date) if provided' };
   }
+  // SECURITY: cloud semantic search (Knox-MS) is strictly opt-in and
+  // strictly limited to kind='note' — a credential (or legacy profile/work)
+  // entry must NEVER leave the encrypted vault in plaintext for indexing.
+  if (cloudSearch !== undefined && typeof cloudSearch !== 'boolean') {
+    return { ok: false, error: 'cloudSearch must be a boolean if provided' };
+  }
+  if (cloudSearch === true && kind !== 'note') {
+    return { ok: false, error: 'cloudSearch is only available for kind=note' };
+  }
   if (!service.isUnlocked?.()) return { ok: false, locked: true };
   const list = await safeList(service);
   let targetId = id;
@@ -75,6 +84,9 @@ export async function opUpsert(service, { id, kind, label, value, hint, tags, du
   );
   if (!targetId && matched) targetId = matched.id;
   const cleanTags = Array.isArray(tags) ? tags.map((t) => t.trim()).filter(Boolean) : undefined;
+  // Preserve a previously-assigned Knox-MS memory id unless this call is
+  // explicitly turning cloudSearch off (handled further down).
+  const keepKnoxId = kind === 'note' && cloudSearch !== false ? matched?.knoxMemoryId : undefined;
   const entry = {
     id: targetId,
     kind,
@@ -83,11 +95,33 @@ export async function opUpsert(service, { id, kind, label, value, hint, tags, du
     ...(kind === 'credential' && hint ? { hint } : {}),
     ...(cleanTags && cleanTags.length ? { tags: cleanTags } : {}),
     ...(dueDate ? { dueDate } : {}),
+    ...(kind === 'note' && cloudSearch !== undefined ? { cloudSearch } : {}),
+    ...(keepKnoxId ? { knoxMemoryId: keepKnoxId } : {}),
   };
+  let savedId;
   try {
-    await service.upsert(entry);
+    savedId = await service.upsert(entry);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  // On a brand-new entry, `targetId`/`entry.id` were undefined — the vault
+  // layer generates the real id and (per the service contract) returns it.
+  // We need that id to key the Knox-MS memory to this exact entry.
+  const finalId = targetId || (typeof savedId === 'string' ? savedId : undefined) || entry.id;
+  // Best-effort Knox-MS sync. `service.knox` is an optional capability
+  // (see packages/host/lib/knox-ms.mjs) — a missing/unconfigured/unreachable
+  // Knox-MS must NEVER fail or roll back the local save above.
+  if (service.knox && kind === 'note') {
+    try {
+      if (cloudSearch === true) {
+        const r = await service.knox.remember({ entryId: finalId, label: entry.label, value: entry.value, tags: cleanTags });
+        if (r?.ok && r.memoryId && finalId) {
+          await service.upsert({ ...entry, id: finalId, knoxMemoryId: r.memoryId });
+        }
+      } else if (cloudSearch === false && matched?.knoxMemoryId) {
+        await service.knox.forget(matched.knoxMemoryId);
+      }
+    } catch { /* Knox-MS is best-effort — local vault state already saved above */ }
   }
   const after = await safeList(service);
   return {
@@ -140,12 +174,41 @@ export async function opRemove(service, { id, label, confirmKind } = {}) {
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+  // Best-effort: erase the Knox-MS copy too, if this note had opted in to
+  // cloud semantic search. Never blocks the local delete above.
+  if (service.knox && target.knoxMemoryId) {
+    try { await service.knox.forget(target.knoxMemoryId); } catch {}
+  }
   const after = await safeList(service);
   return {
     ok: true,
     deleted: { id: target.id, kind: target.kind, label: target.label },
     remaining: after.length,
   };
+}
+
+/**
+ * Read-only semantic search over notes the user explicitly opted in to
+ * Knox-MS cloud indexing (`cloudSearch: true`). Requires `service.knox`
+ * (see packages/host/lib/knox-ms.mjs) to be configured and enabled —
+ * returns a clear, non-crashing error otherwise so the LLM tool / UI can
+ * explain what's missing instead of silently returning nothing.
+ */
+export async function opSearchNotesSemantic(service, { query, limit } = {}) {
+  if (typeof query !== 'string' || !query.trim()) {
+    return { ok: false, error: 'query (non-empty string) is required' };
+  }
+  if (!service.isUnlocked?.()) return { ok: false, locked: true };
+  if (!service.knox) {
+    return { ok: false, error: 'Knox-MS semantic search is not configured on this host.' };
+  }
+  const ready = await service.knox.isReady?.();
+  if (!ready) {
+    return { ok: false, error: 'Knox-MS is not configured/enabled. Set an API key first.' };
+  }
+  const result = await service.knox.search(query, { limit });
+  if (!result.ok) return result;
+  return { ok: true, query, count: result.results.length, results: result.results, degraded: !!result.degraded };
 }
 
 /**

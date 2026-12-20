@@ -16,6 +16,10 @@ import { PetAnimator, PetMood } from '../components/PetAnimator';
 
 const AGENT_LOG_TAG = 0xA001;
 
+// 小艺开放平台上"宠物笔记助手"云端 LLM 智能体的 Agent ID（FunctionComponent 专用，
+// 和 agent_config.json 里端 A2A 用的 agentId 不是一回事，不要混用）。
+const XIAOYI_LLM_AGENT_ID = 'agent29a509066be34e3eaff32e19b18966b9';
+
 enum TabIndex {
   PET = 0,
   CATEGORY = 1,
@@ -59,6 +63,13 @@ struct MainPage {
   @State private petMood: PetMood = PetMood.IDLE;
   @State private petMoodNonce: number = 0;
   private xiaoyiAgentController: FunctionController = new FunctionController();
+  // "AI整理"功能专用：aiReviseOpen 控制第二步的小艺胶囊按钮是否已挂载，
+  // aiReviseQuery 是锁定好的整理指令（含原文），aiReviseController 每次
+  // 准备整理时都会重建一个全新实例——FunctionComponent 的 options 只在
+  // 实例化那一刻生效，复用旧 controller 会带着上一次的 queryText 不刷新。
+  @State private aiReviseOpen: boolean = false;
+  @State private aiReviseQuery: string = '';
+  private aiReviseController: FunctionController = new FunctionController();
 
   aboutToAppear(): void {
     this.bootstrap();
@@ -173,6 +184,45 @@ struct MainPage {
     const snapshot = await vaultStore.remove(this.editingId);
     this.entries = snapshot.entries;
     this.closeEditor();
+  }
+
+  /**
+   * "AI整理"第一步：把当前草稿文本锁定进 queryText，换一个全新的
+   * FunctionController，再挂载第二步的小艺胶囊按钮。真正拉起小艺对话框
+   * 的动作必须由用户亲手点那个胶囊——FunctionController 没有程序化打开
+   * 的方法，这是官方 API 的硬限制，不是漏做了判断。
+   */
+  private prepareAiRevise(): void {
+    const content = this.draftValue.trim();
+    if (content.length === 0) {
+      return;
+    }
+    this.aiReviseQuery = this.buildReviseInstruction(content);
+    this.aiReviseController = new FunctionController();
+    this.aiReviseController.on('agentDialogClosed', () => {
+      // 用户从小艺对话框返回——如果他在里面确认了某个版本，SaveNote
+      // 端插件已经直接写了 vaultStore，这里只负责把最新快照拉回来，
+      // 不代表一定保存成功，也不会帮用户关掉下面的本地草稿编辑框。
+      void this.refreshEntriesAfterRevise();
+    });
+    this.aiReviseOpen = true;
+  }
+
+  private async refreshEntriesAfterRevise(): Promise<void> {
+    const snapshot = vaultStore.snapshot();
+    this.entries = snapshot.entries;
+    this.aiReviseOpen = false;
+  }
+
+  private buildReviseInstruction(content: string): string {
+    return '请帮我整理下面这条笔记，让它更有条理：\n' +
+      '1. 保留全部事实信息，不要编造或删减内容\n' +
+      '2. 修正语病、重复和口语化表达\n' +
+      '3. 提炼一个简洁的标题\n' +
+      '4. 整理完成后，把"原文"和"整理版"都展示给我，并简要说明改了什么\n' +
+      '5. 问我要保留原文还是使用整理版\n' +
+      '6. 等我确认后，调用保存笔记的工具把我选的那个版本存下来，不要重复保存两次\n\n' +
+      `原文：\n${content}`;
   }
 
   private async sendMessage(): Promise<void> {
@@ -372,7 +422,7 @@ struct MainPage {
         Row() {
           Blank()
           FunctionComponent({
-            agentId: 'agent29a509066be34e3eaff32e19b18966b9',
+            agentId: XIAOYI_LLM_AGENT_ID,
             onError: (err: BusinessError) => {
               hilog.error(AGENT_LOG_TAG, 'AgentKit',
                 'launch agent failed: %{public}s', JSON.stringify(err));
@@ -822,6 +872,7 @@ struct MainPage {
             .margin({ top: 12 })
             .borderRadius(14)
             .backgroundColor(AppColors.surface)
+          this.AiReviseSection()
           TextInput({ placeholder: '标签，用逗号分隔', text: this.draftTags })
             .onChange((value: string) => {
               this.draftTags = value;
@@ -865,6 +916,45 @@ struct MainPage {
     .width('100%')
     .height('100%')
     .backgroundColor(AppColors.background)
+  }
+
+  @Builder
+  private AiReviseSection() {
+    Column() {
+      Button(this.aiReviseOpen ? '已准备好整理指令，点下方按钮继续' : 'AI整理（语音输入不条理时试试）')
+        .width('100%')
+        .height(40)
+        .margin({ top: 10 })
+        .backgroundColor(AppColors.surfaceSoft)
+        .fontColor(AppColors.primary)
+        .enabled(this.draftValue.trim().length > 0)
+        .onClick(() => this.prepareAiRevise())
+      if (this.aiReviseOpen) {
+        Row() {
+          FunctionComponent({
+            agentId: XIAOYI_LLM_AGENT_ID,
+            onError: (err: BusinessError) => {
+              hilog.error(AGENT_LOG_TAG, 'AgentKit',
+                'launch AI revise agent failed: %{public}s', JSON.stringify(err));
+              this.aiReviseOpen = false;
+            },
+            options: {
+              title: '点击开始整理 →',
+              buttonType: ButtonType.CAPSULE,
+              queryText: this.aiReviseQuery
+            },
+            controller: this.aiReviseController
+          })
+        }
+        .width('100%')
+        .margin({ top: 8 })
+        .justifyContent(FlexAlign.Center)
+        Text('在小艺里点发送，确认保留原文还是整理版后会自动帮你保存；回到这里列表会自动刷新。')
+          .fontSize(11)
+          .fontColor(AppColors.muted)
+          .margin({ top: 6 })
+      }
+    }
   }
 
   @Builder

@@ -8,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { env } from 'node:process';
 import { Vault } from './vault.mjs';
 import { PlainStore } from './plain-store.mjs';
-import { opStatus, opList, opUpsert, opRemove, opReveal, opExportMarkdown, safeList } from './operations.mjs';
+import { opStatus, opList, opUpsert, opRemove, opReveal, opExportMarkdown, opSearchNotesSemantic, safeList } from './operations.mjs';
 import { makeCodeWordDetector, parseIntent, parseIntentHybrid, configureJev } from './intent.mjs';
 import { createJevClient } from './jev-client.mjs';
 import { buildOverridePrompt } from './override-prompt.mjs';
 import { installCodeWordGate } from './codeword-gate.mjs';
 import { createCloudSyncClient } from './cloud-sync.mjs';
+import { createKnoxMsClient } from './knox-ms.mjs';
 import { codewordsPath, settingsPath, notesPath, envelopePath } from './paths.mjs';
 import { registerAssetsRoute, resolveAssetsRoot } from './routes/assets-route.mjs';
 import { registerClientBundle } from './client-modules-registration.mjs';
@@ -138,6 +139,12 @@ export async function apply(ctx, config = {}) {
   // sees the master password; it only pushes/pulls the same opaque envelope
   // that's already persisted to disk locally (see persist() above).
   const cloudSync = createCloudSyncClient();
+
+  // Optional Knox-MS (https://knox.chat) semantic-search integration — see
+  // packages/host/lib/knox-ms.mjs header for the privacy contract. Disabled
+  // by default (no API key configured); only ever touches `note` entries
+  // the user explicitly opted in to with `cloudSearch: true`.
+  const knoxClient = createKnoxMsClient();
 
   // Push-then-merge-on-conflict: try to upload the local encrypted envelope;
   // if the relay reports someone else already pushed a newer version, pull
@@ -300,6 +307,7 @@ export async function apply(ctx, config = {}) {
   const service = {
     get vault() { return vault; },
     gate,
+    knox: knoxClient,
     async loadEnvelope() {
       if (!config.loadEnvelope) {
         // Default fs fallback (only if no override was provided in patch):
@@ -1166,6 +1174,32 @@ export async function apply(ctx, config = {}) {
             return;
           }
 
+          // —— GET /memorypets-api/knox/status
+          // Non-secret projection (never the API key) — safe to read even
+          // while the vault is locked, mirrored after cloud/status above.
+          if (method === 'GET' && endpoint === 'knox/status') {
+            const status = await (service.knox ? service.knox.getStatus() : { configured: false, enabled: false });
+            jsonReply(res, 200, { ok: true, ...status });
+            return;
+          }
+
+          // —— POST /memorypets-api/knox/configure   {apiKey, baseUrl?, projectId?, enabled?}
+          if (method === 'POST' && endpoint === 'knox/configure') {
+            if (!service.knox) { jsonReply(res, 500, { error: 'Knox-MS adapter unavailable' }); return; }
+            const body = await readJsonBody(req, res);
+            const r = await service.knox.configure(body || {});
+            jsonReply(res, r.ok ? 200 : 400, r);
+            return;
+          }
+
+          // —— POST /memorypets-api/knox/disable
+          if (method === 'POST' && endpoint === 'knox/disable') {
+            if (!service.knox) { jsonReply(res, 500, { error: 'Knox-MS adapter unavailable' }); return; }
+            const r = await service.knox.disable();
+            jsonReply(res, 200, r);
+            return;
+          }
+
           // —— 之后所有 endpoint 都需要 vault 已解锁
           if (!service.isUnlocked()) {
             jsonReply(res, 401, { error: 'Vault is locked. Unlock first.' });
@@ -1283,6 +1317,17 @@ export async function apply(ctx, config = {}) {
               jsonReply(res, 400, { error: 'tags must be an array of strings' }); return;
             }
             const cleanTags = Array.isArray(body?.tags) ? body.tags.map((t) => String(t).trim()).filter(Boolean) : undefined;
+            // cloudSearch opt-in (Knox-MS semantic search) — only meaningful
+            // for kind='note'; see packages/host/lib/knox-ms.mjs header comment.
+            if (body?.cloudSearch !== undefined && typeof body.cloudSearch !== 'boolean') {
+              jsonReply(res, 400, { error: 'cloudSearch must be a boolean if provided' }); return;
+            }
+            if (body?.cloudSearch === true && kind !== 'note') {
+              jsonReply(res, 400, { error: 'cloudSearch is only available for kind=note' }); return;
+            }
+            const rawList = await safeList(service);
+            const existing = body.id ? rawList.find((e) => e.id === body.id) : undefined;
+            const keepKnoxId = kind === 'note' && body?.cloudSearch !== false ? existing?.knoxMemoryId : undefined;
             const entry = {
               id: body.id || undefined,
               kind,
@@ -1291,8 +1336,21 @@ export async function apply(ctx, config = {}) {
               ...(body.hint ? { hint: body.hint } : {}),
               ...(cleanTags && cleanTags.length ? { tags: cleanTags } : {}),
               ...(body.dueDate ? { dueDate: body.dueDate } : {}),
+              ...(kind === 'note' && body?.cloudSearch !== undefined ? { cloudSearch: body.cloudSearch } : {}),
+              ...(keepKnoxId ? { knoxMemoryId: keepKnoxId } : {}),
             };
             const id = await service.upsert(entry);
+            // Best-effort Knox-MS sync — never fails the request above.
+            if (service.knox && kind === 'note') {
+              try {
+                if (body?.cloudSearch === true) {
+                  const r = await service.knox.remember({ entryId: id, label: entry.label, value: entry.value ?? existing?.value ?? '', tags: cleanTags });
+                  if (r?.ok && r.memoryId) await service.upsert({ id, kind, label: entry.label, knoxMemoryId: r.memoryId });
+                } else if (body?.cloudSearch === false && existing?.knoxMemoryId) {
+                  await service.knox.forget(existing.knoxMemoryId);
+                }
+              } catch {}
+            }
             const entries = await service.listEntries();
             const categories = service.listCategories();
             jsonReply(res, 200, { ok: true, id, entries, categories });
@@ -1303,10 +1361,27 @@ export async function apply(ctx, config = {}) {
           if (method === 'POST' && endpoint === 'remove') {
             const body = await readJsonBody(req, res);
             if (!body?.id) { jsonReply(res, 400, { error: 'id required' }); return; }
+            if (service.knox) {
+              try {
+                const rawList = await safeList(service);
+                const target = rawList.find((e) => e.id === body.id);
+                if (target?.knoxMemoryId) await service.knox.forget(target.knoxMemoryId);
+              } catch {}
+            }
             await service.remove(body.id);
             const entries = await service.listEntries();
             const categories = service.listCategories();
             jsonReply(res, 200, { ok: true, entries, categories });
+            return;
+          }
+
+          // —— POST /memorypets-api/knox/search   {query, limit?}
+          // Requires an unlocked vault (notes live inside it); Knox-MS
+          // itself must also be configured+enabled or this returns ok:false.
+          if (method === 'POST' && endpoint === 'knox/search') {
+            const body = await readJsonBody(req, res);
+            const r = await opSearchNotesSemantic(service, { query: body?.query, limit: body?.limit });
+            jsonReply(res, r.ok ? 200 : 400, r);
             return;
           }
 

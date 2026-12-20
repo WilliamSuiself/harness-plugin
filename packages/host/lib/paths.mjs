@@ -44,6 +44,7 @@ export const CODEWORDS_FILENAME = 'memorypets.codewords.json';
 export const SETTINGS_FILENAME = 'memorypets.settings.json';
 export const NOTES_FILENAME = 'memorypets.notes.json';
 export const CLOUD_CONFIG_FILENAME = 'memorypets.cloud.json';
+export const KNOX_CONFIG_FILENAME = 'memorypets.knox.json';
 
 export function envelopePath() {
   return join(resolveDshHome(), ENVELOPE_FILENAME);
@@ -71,6 +72,16 @@ export function notesPath() {
 // plaintext — safe to read even while the vault is locked.
 export function cloudConfigPath() {
   return join(resolveDshHome(), CLOUD_CONFIG_FILENAME);
+}
+
+// Knox-MS (https://knox.chat) optional semantic-search integration config:
+// { baseUrl, apiKey, enabled, projectId }. Contains a THIRD-PARTY API KEY —
+// never the vault master password, never the vault plaintext — but unlike
+// cloudConfigPath() this key, if leaked, grants a third party read/write
+// access to whatever notes the user opted in to cloud indexing. Treat it
+// with the same care as any other API credential file.
+export function knoxConfigPath() {
+  return join(resolveDshHome(), KNOX_CONFIG_FILENAME);
 }
 
 export { legacyDshHome };

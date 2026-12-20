@@ -9,7 +9,11 @@ android {
     namespace = "com.memorypets.memorypets"
     // flutter_tts (companion 语音 spike 依赖) 要求编译期 SDK >= 36。
     compileSdk = 36
-    ndkVersion = "27.0.12077973"
+    // Bumped to match what every plugin in this project (flutter_local_notifications,
+    // flutter_secure_storage, flutter_tts, sherpa_onnx_*, sqlcipher_flutter_libs,
+    // tflite_flutter, ...) actually requests — NDKs are backward compatible, so using
+    // the highest requested version avoids Gradle installing/juggling two NDK side by side.
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -20,9 +24,6 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
-    }
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
@@ -47,6 +48,14 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// Replaces the deprecated `android { kotlinOptions { jvmTarget = ... } }` DSL,
+// which AGP 9 / Kotlin 2.5 now raise as a hard compile error (not just a warning).
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+    }
 }
 
 dependencies {

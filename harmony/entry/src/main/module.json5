@@ -29,6 +29,12 @@
               "ohos.want.action.home"
             ]
           }
+        ],
+        "metadata": [
+          {
+            "name": "ohos.insight.intent",
+            "resource": "$profile:insight_intent"
+          }
         ]
       }
     ],
